@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.example.mall_tiny01.mbg.mapper.PmsStoreMapper">
+    
+    <resultMap id="BaseResultMap" type="org.example.mall_tiny01.mbg.model.PmsStore">
+        <id column="id" jdbcType="BIGINT" property="id" />
+        <result column="store_name" jdbcType="VARCHAR" property="storeName" />
+        <result column="store_code" jdbcType="VARCHAR" property="storeCode" />
+        <result column="store_type" jdbcType="INTEGER" property="storeType" />
+        <result column="province" jdbcType="VARCHAR" property="province" />
+        <result column="city" jdbcType="VARCHAR" property="city" />
+        <result column="district" jdbcType="VARCHAR" property="district" />
+        <result column="address" jdbcType="VARCHAR" property="address" />
+        <result column="latitude" jdbcType="DOUBLE" property="latitude" />
+        <result column="longitude" jdbcType="DOUBLE" property="longitude" />
+        <result column="phone" jdbcType="VARCHAR" property="phone" />
+        <result column="business_hours" jdbcType="VARCHAR" property="businessHours" />
+        <result column="delivery_radius" jdbcType="DOUBLE" property="deliveryRadius" />
+        <result column="avg_delivery_minutes" jdbcType="INTEGER" property="avgDeliveryMinutes" />
+        <result column="status" jdbcType="INTEGER" property="status" />
+        <result column="rating" jdbcType="DOUBLE" property="rating" />
+        <result column="monthly_sales" jdbcType="INTEGER" property="monthlySales" />
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime" />
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime" />
+        <result column="delete_status" jdbcType="INTEGER" property="deleteStatus" />
+    </resultMap>
+    
+    <sql id="Base_Column_List">
+        id, store_name, store_code, store_type, province, city, district, address,
+        latitude, longitude, phone, business_hours, delivery_radius, avg_delivery_minutes,
+        status, rating, monthly_sales, create_time, update_time, delete_status
+    </sql>
+    
+    <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List" />
+        FROM pms_store
+        WHERE id = #{id,jdbcType=BIGINT}
+        AND delete_status = 0
+    </select>
+    
+    <select id="selectAll" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List" />
+        FROM pms_store
+        WHERE delete_status = 0
+        ORDER BY id
+    </select>
+    
+    <select id="selectByStatus" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List" />
+        FROM pms_store
+        WHERE status = #{status,jdbcType=INTEGER}
+        AND delete_status = 0
+        ORDER BY id
+    </select>
+    
+    <insert id="insert" parameterType="org.example.mall_tiny01.mbg.model.PmsStore" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO pms_store (
+            store_name, store_code, store_type, province, city, district, address,
+            latitude, longitude, phone, business_hours, delivery_radius,
+            avg_delivery_minutes, status, rating, monthly_sales
+        ) VALUES (
+            #{storeName,jdbcType=VARCHAR}, #{storeCode,jdbcType=VARCHAR},
+            #{storeType,jdbcType=INTEGER}, #{province,jdbcType=VARCHAR},
+            #{city,jdbcType=VARCHAR}, #{district,jdbcType=VARCHAR},
+            #{address,jdbcType=VARCHAR}, #{latitude,jdbcType=DOUBLE},
+            #{longitude,jdbcType=DOUBLE}, #{phone,jdbcType=VARCHAR},
+            #{businessHours,jdbcType=VARCHAR}, #{deliveryRadius,jdbcType=DOUBLE},
+            #{avgDeliveryMinutes,jdbcType=INTEGER}, #{status,jdbcType=INTEGER},
+            #{rating,jdbcType=DOUBLE}, #{monthlySales,jdbcType=INTEGER}
+        )
+    </insert>
+    
+    <insert id="insertSelective" parameterType="org.example.mall_tiny01.mbg.model.PmsStore" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO pms_store
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="storeName != null">store_name,</if>
+            <if test="storeCode != null">store_code,</if>
+            <if test="storeType != null">store_type,</if>
+            <if test="province != null">province,</if>
+            <if test="city != null">city,</if>
+            <if test="district != null">district,</if>
+            <if test="address != null">address,</if>
+            <if test="latitude != null">latitude,</if>
+            <if test="longitude != null">longitude,</if>
+            <if test="phone != null">phone,</if>
+            <if test="businessHours != null">business_hours,</if>
+            <if test="deliveryRadius != null">delivery_radius,</if>
+            <if test="avgDeliveryMinutes != null">avg_delivery_minutes,</if>
+            <if test="status != null">status,</if>
+            <if test="rating != null">rating,</if>
+            <if test="monthlySales != null">monthly_sales,</if>
+        </trim>
+        <trim prefix="VALUES (" suffix=")" suffixOverrides=",">
+            <if test="storeName != null">#{storeName,jdbcType=VARCHAR},</if>
+            <if test="storeCode != null">#{storeCode,jdbcType=VARCHAR},</if>
+            <if test="storeType != null">#{storeType,jdbcType=INTEGER},</if>
+            <if test="province != null">#{province,jdbcType=VARCHAR},</if>
+            <if test="city != null">#{city,jdbcType=VARCHAR},</if>
+            <if test="district != null">#{district,jdbcType=VARCHAR},</if>
+            <if test="address != null">#{address,jdbcType=VARCHAR},</if>
+            <if test="latitude != null">#{latitude,jdbcType=DOUBLE},</if>
+            <if test="longitude != null">#{longitude,jdbcType=DOUBLE},</if>
+            <if test="phone != null">#{phone,jdbcType=VARCHAR},</if>
+            <if test="businessHours != null">#{businessHours,jdbcType=VARCHAR},</if>
+            <if test="deliveryRadius != null">#{deliveryRadius,jdbcType=DOUBLE},</if>
+            <if test="avgDeliveryMinutes != null">#{avgDeliveryMinutes,jdbcType=INTEGER},</if>
+            <if test="status != null">#{status,jdbcType=INTEGER},</if>
+            <if test="rating != null">#{rating,jdbcType=DOUBLE},</if>
+            <if test="monthlySales != null">#{monthlySales,jdbcType=INTEGER},</if>
+        </trim>
+    </insert>
+    
+    <update id="updateByPrimaryKeySelective" parameterType="org.example.mall_tiny01.mbg.model.PmsStore">
+        UPDATE pms_store
+        <set>
+            <if test="storeName != null">store_name = #{storeName,jdbcType=VARCHAR},</if>
+            <if test="storeCode != null">store_code = #{storeCode,jdbcType=VARCHAR},</if>
+            <if test="storeType != null">store_type = #{storeType,jdbcType=INTEGER},</if>
+            <if test="province != null">province = #{province,jdbcType=VARCHAR},</if>
+            <if test="city != null">city = #{city,jdbcType=VARCHAR},</if>
+            <if test="district != null">district = #{district,jdbcType=VARCHAR},</if>
+            <if test="address != null">address = #{address,jdbcType=VARCHAR},</if>
+            <if test="latitude != null">latitude = #{latitude,jdbcType=DOUBLE},</if>
+            <if test="longitude != null">longitude = #{longitude,jdbcType=DOUBLE},</if>
+            <if test="phone != null">phone = #{phone,jdbcType=VARCHAR},</if>
+            <if test="businessHours != null">business_hours = #{businessHours,jdbcType=VARCHAR},</if>
+            <if test="deliveryRadius != null">delivery_radius = #{deliveryRadius,jdbcType=DOUBLE},</if>
+            <if test="avgDeliveryMinutes != null">avg_delivery_minutes = #{avgDeliveryMinutes,jdbcType=INTEGER},</if>
+            <if test="status != null">status = #{status,jdbcType=INTEGER},</if>
+            <if test="rating != null">rating = #{rating,jdbcType=DOUBLE},</if>
+            <if test="monthlySales != null">monthly_sales = #{monthlySales,jdbcType=INTEGER},</if>
+        </set>
+        WHERE id = #{id,jdbcType=BIGINT}
+    </update>
+    
+    <update id="updateByPrimaryKey" parameterType="org.example.mall_tiny01.mbg.model.PmsStore">
+        UPDATE pms_store
+        SET store_name = #{storeName,jdbcType=VARCHAR},
+            store_code = #{storeCode,jdbcType=VARCHAR},
+            store_type = #{storeType,jdbcType=INTEGER},
+            province = #{province,jdbcType=VARCHAR},
+            city = #{city,jdbcType=VARCHAR},
+            district = #{district,jdbcType=VARCHAR},
+            address = #{address,jdbcType=VARCHAR},
+            latitude = #{latitude,jdbcType=DOUBLE},
+            longitude = #{longitude,jdbcType=DOUBLE},
+            phone = #{phone,jdbcType=VARCHAR},
+            business_hours = #{businessHours,jdbcType=VARCHAR},
+            delivery_radius = #{deliveryRadius,jdbcType=DOUBLE},
+            avg_delivery_minutes = #{avgDeliveryMinutes,jdbcType=INTEGER},
+            status = #{status,jdbcType=INTEGER},
+            rating = #{rating,jdbcType=DOUBLE},
+            monthly_sales = #{monthlySales,jdbcType=INTEGER}
+        WHERE id = #{id,jdbcType=BIGINT}
+    </update>
+    
+    <update id="updateLocation">
+        UPDATE pms_store
+        SET latitude = #{latitude,jdbcType=DOUBLE},
+            longitude = #{longitude,jdbcType=DOUBLE}
+        WHERE id = #{id,jdbcType=BIGINT}
+    </update>
+    
+    <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
+        UPDATE pms_store
+        SET delete_status = 1
+        WHERE id = #{id,jdbcType=BIGINT}
+    </delete>
+    
+</mapper>

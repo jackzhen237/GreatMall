@@ -28,4 +28,14 @@ public interface UmsFeignClient {
 
     @GetMapping("/integrationConsumeSetting/{id}")
     Result<UmsIntegrationConsumeSetting> getIntegrationConsumeSetting(@PathVariable("id") Long id);
+
+    @GetMapping("/sso/decreaseIntegration")
+    Result decreaseIntegration(@RequestParam("memberId") Long memberId,
+                               @RequestParam("integration") Integer integration);
+
+    @GetMapping("/rider/joinPool")
+    Result riderJoinPool(@RequestParam("riderId") Long riderId);
+
+    @GetMapping("/rider/heartbeat")
+    Result riderHeartbeat(@RequestParam("riderId") Long riderId);
 }

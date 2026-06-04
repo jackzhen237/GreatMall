@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.example.mall_tiny01.mbg.mapper.UmsRiderMapper">
+
+  <resultMap id="BaseResultMap" type="org.example.mall_tiny01.mbg.model.UmsRider">
+    <id column="id" jdbcType="BIGINT" property="id"/>
+    <result column="rider_name" jdbcType="VARCHAR" property="riderName"/>
+    <result column="rider_phone" jdbcType="VARCHAR" property="riderPhone"/>
+    <result column="id_card" jdbcType="VARCHAR" property="idCard"/>
+    <result column="rider_type" jdbcType="INTEGER" property="riderType"/>
+    <result column="latitude" jdbcType="DOUBLE" property="latitude"/>
+    <result column="longitude" jdbcType="DOUBLE" property="longitude"/>
+    <result column="is_idle" jdbcType="INTEGER" property="isIdle"/>
+    <result column="current_order_count" jdbcType="INTEGER" property="currentOrderCount"/>
+    <result column="today_completed_orders" jdbcType="INTEGER" property="todayCompletedOrders"/>
+    <result column="avg_delivery_minutes" jdbcType="DOUBLE" property="avgDeliveryMinutes"/>
+    <result column="rating" jdbcType="DOUBLE" property="rating"/>
+    <result column="total_deliveries" jdbcType="INTEGER" property="totalDeliveries"/>
+    <result column="join_date" jdbcType="TIMESTAMP" property="joinDate"/>
+    <result column="status" jdbcType="INTEGER" property="status"/>
+    <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+    <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+  </resultMap>
+
+  <sql id="Base_Column_List">
+    id, rider_name, rider_phone, id_card, rider_type, latitude, longitude,
+    is_idle, current_order_count, today_completed_orders, avg_delivery_minutes,
+    rating, total_deliveries, join_date, status, create_time, update_time
+  </sql>
+
+  <select id="selectByPrimaryKey" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List"/> from ums_rider where id = #{id}
+  </select>
+
+  <delete id="deleteByPrimaryKey">
+    delete from ums_rider where id = #{id}
+  </delete>
+
+  <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+    insert into ums_rider (rider_name, rider_phone, id_card, rider_type,
+      latitude, longitude, is_idle, current_order_count, today_completed_orders,
+      avg_delivery_minutes, rating, total_deliveries, join_date, status)
+    values (#{riderName}, #{riderPhone}, #{idCard}, #{riderType},
+      #{latitude}, #{longitude}, #{isIdle}, #{currentOrderCount}, #{todayCompletedOrders},
+      #{avgDeliveryMinutes}, #{rating}, #{totalDeliveries}, #{joinDate}, #{status})
+  </insert>
+
+  <insert id="insertSelective" useGeneratedKeys="true" keyProperty="id">
+    insert into ums_rider
+    <trim prefix="(" suffix=")" suffixOverrides=",">
+      <if test="riderName != null">rider_name,</if>
+      <if test="riderPhone != null">rider_phone,</if>
+      <if test="idCard != null">id_card,</if>
+      <if test="riderType != null">rider_type,</if>
+      <if test="latitude != null">latitude,</if>
+      <if test="longitude != null">longitude,</if>
+      <if test="isIdle != null">is_idle,</if>
+      <if test="currentOrderCount != null">current_order_count,</if>
+      <if test="todayCompletedOrders != null">today_completed_orders,</if>
+      <if test="avgDeliveryMinutes != null">avg_delivery_minutes,</if>
+      <if test="rating != null">rating,</if>
+      <if test="totalDeliveries != null">total_deliveries,</if>
+      <if test="joinDate != null">join_date,</if>
+      <if test="status != null">status,</if>
+    </trim>
+    <trim prefix="values (" suffix=")" suffixOverrides=",">
+      <if test="riderName != null">#{riderName},</if>
+      <if test="riderPhone != null">#{riderPhone},</if>
+      <if test="idCard != null">#{idCard},</if>
+      <if test="riderType != null">#{riderType},</if>
+      <if test="latitude != null">#{latitude},</if>
+      <if test="longitude != null">#{longitude},</if>
+      <if test="isIdle != null">#{isIdle},</if>
+      <if test="currentOrderCount != null">#{currentOrderCount},</if>
+      <if test="todayCompletedOrders != null">#{todayCompletedOrders},</if>
+      <if test="avgDeliveryMinutes != null">#{avgDeliveryMinutes},</if>
+      <if test="rating != null">#{rating},</if>
+      <if test="totalDeliveries != null">#{totalDeliveries},</if>
+      <if test="joinDate != null">#{joinDate},</if>
+      <if test="status != null">#{status},</if>
+    </trim>
+  </insert>
+
+  <update id="updateByPrimaryKeySelective">
+    update ums_rider
+    <set>
+      <if test="riderName != null">rider_name = #{riderName},</if>
+      <if test="riderPhone != null">rider_phone = #{riderPhone},</if>
+      <if test="idCard != null">id_card = #{idCard},</if>
+      <if test="riderType != null">rider_type = #{riderType},</if>
+      <if test="latitude != null">latitude = #{latitude},</if>
+      <if test="longitude != null">longitude = #{longitude},</if>
+      <if test="isIdle != null">is_idle = #{isIdle},</if>
+      <if test="currentOrderCount != null">current_order_count = #{currentOrderCount},</if>
+      <if test="todayCompletedOrders != null">today_completed_orders = #{todayCompletedOrders},</if>
+      <if test="avgDeliveryMinutes != null">avg_delivery_minutes = #{avgDeliveryMinutes},</if>
+      <if test="rating != null">rating = #{rating},</if>
+      <if test="totalDeliveries != null">total_deliveries = #{totalDeliveries},</if>
+      <if test="joinDate != null">join_date = #{joinDate},</if>
+      <if test="status != null">status = #{status},</if>
+    </set>
+    where id = #{id}
+  </update>
+
+  <update id="updateByPrimaryKey">
+    update ums_rider set rider_name = #{riderName}, rider_phone = #{riderPhone},
+      id_card = #{idCard}, rider_type = #{riderType}, latitude = #{latitude},
+      longitude = #{longitude}, is_idle = #{isIdle}, current_order_count = #{currentOrderCount},
+      today_completed_orders = #{todayCompletedOrders}, avg_delivery_minutes = #{avgDeliveryMinutes},
+      rating = #{rating}, total_deliveries = #{totalDeliveries}, join_date = #{joinDate},
+      status = #{status} where id = #{id}
+  </update>
+
+  <select id="selectByPhone" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List"/> from ums_rider where rider_phone = #{phone}
+  </select>
+
+  <select id="selectAllActive" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List"/> from ums_rider where status = 1
+  </select>
+</mapper>

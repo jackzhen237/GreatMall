@@ -120,4 +120,19 @@ public class SsoController {
             return Result.error(e.getMessage());
         }
     }
+
+    @GetMapping("/decreaseIntegration")
+    @ApiOperation("扣减会员积分（供 OMS 远程调用）")
+    public Result decreaseIntegration(@RequestParam Long memberId,
+                                      @RequestParam Integer integration) {
+        UmsMember member = umsMemberMapper.selectByPrimaryKey(memberId);
+        if (member == null) {
+            return Result.error("用户不存在");
+        }
+        // 积分不能减成负数
+        int current = member.getIntegration() != null ? member.getIntegration() : 0;
+        member.setIntegration(Math.max(0, current - integration));
+        umsMemberMapper.updateByPrimaryKeySelective(member);
+        return Result.success();
+    }
 }

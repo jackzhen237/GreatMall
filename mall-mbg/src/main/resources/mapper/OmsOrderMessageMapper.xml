@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.example.mall_tiny01.mbg.mapper.OmsOrderMessageMapper">
+
+    <resultMap id="BaseResultMap" type="org.example.mall_tiny01.mbg.model.OmsOrderMessage">
+        <id column="id" jdbcType="BIGINT" property="id" />
+        <result column="order_id" jdbcType="BIGINT" property="orderId" />
+        <result column="business_type" jdbcType="VARCHAR" property="businessType" />
+        <result column="message_content" jdbcType="TEXT" property="messageContent" />
+        <result column="status" jdbcType="INTEGER" property="status" />
+        <result column="retry_count" jdbcType="INTEGER" property="retryCount" />
+        <result column="max_retry" jdbcType="INTEGER" property="maxRetry" />
+        <result column="next_retry_time" jdbcType="TIMESTAMP" property="nextRetryTime" />
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime" />
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime" />
+        <result column="error_message" jdbcType="VARCHAR" property="errorMessage" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, order_id, business_type, message_content, status, retry_count, 
+        max_retry, next_retry_time, create_time, update_time, error_message
+    </sql>
+
+    <insert id="insert" parameterType="org.example.mall_tiny01.mbg.model.OmsOrderMessage">
+        INSERT INTO oms_order_message (
+            order_id, business_type, message_content, status, 
+            retry_count, max_retry, next_retry_time, create_time, update_time
+        ) VALUES (
+            #{orderId}, #{businessType}, #{messageContent}, #{status},
+            #{retryCount}, #{maxRetry}, #{nextRetryTime}, #{createTime}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List" />
+        FROM oms_order_message
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByOrderId" parameterType="java.lang.Long" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List" />
+        FROM oms_order_message
+        WHERE order_id = #{orderId}
+    </select>
+
+    <select id="selectPendingMessages" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List" />
+        FROM oms_order_message
+        WHERE status IN
+        <foreach collection="statusList" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        AND (next_retry_time IS NULL OR next_retry_time &lt;= #{currentTime})
+        ORDER BY create_time ASC
+    </select>
+
+    <update id="updateStatus">
+        UPDATE oms_order_message
+        SET status = #{status}, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateToSent">
+        UPDATE oms_order_message
+        SET status = 1, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateToCompleted">
+        UPDATE oms_order_message
+        SET status = 2, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateToFailed">
+        UPDATE oms_order_message
+        SET status = 3, error_message = #{errorMessage}, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateRetryInfo">
+        UPDATE oms_order_message
+        SET retry_count = #{retryCount}, next_retry_time = #{nextRetryTime}, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteCompletedBefore">
+        DELETE FROM oms_order_message
+        WHERE status = 2 AND create_time &lt; #{date}
+    </delete>
+
+</mapper>

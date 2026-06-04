@@ -14,3 +14,4 @@ node_modules/
 dist/
 hs_err*.log
 replay*.log
+.env

@@ -9,9 +9,14 @@ import org.example.mall_tiny01.mbg.mapper.OmsCartItemMapper;
 import org.example.mall_tiny01.mbg.mapper.OmsOrderItemMapper;
 import org.example.mall_tiny01.mbg.mapper.OmsOrderMapper;
 import org.example.mall_tiny01.mbg.model.*;
+import com.alibaba.fastjson.JSON;
+import org.example.mall_tiny01.config.RabbitMQConfig;
+import org.example.mall_tiny01.mbg.mapper.OmsOrderMessageMapper;
 import org.example.mall_tiny01.service.CartItemService;
+import org.example.mall_tiny01.service.OrderMessageService;
 import org.example.mall_tiny01.service.OrderService;
 import io.seata.spring.annotation.GlobalTransactional;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.example.mall_tiny01.config.CacheQueryService;
 import org.example.mall_tiny01.config.ElasticsearchUtil;
 import org.example.mall_tiny01.config.SnowflakeIdWorker;
@@ -75,6 +80,12 @@ public class OrderServiceimpl implements OrderService {
 
     @Autowired
     private MetricsService metricsService; // 注入监控埋点服务，用于记录下单耗时和成功率
+
+    @Autowired
+    private OrderMessageService orderMessageService; // 本地消息表服务
+
+    @Autowired
+    private RabbitTemplate rabbitTemplate; // RabbitMQ 模板，用于发送即时消息
 
     @Override
     public void cancelOrder(Long orderId) {
@@ -400,28 +411,42 @@ public class OrderServiceimpl implements OrderService {
                 omsCartItemMapper.deleteBatch(cartIds);
             }
             
-            // ==================== 步骤 8：注册事务后回调（ES 和 Redis 同步） ====================
-            // 核心业务已完成，将辅助数据同步注册为事务提交后的回调任务。
-            // 这样 ES/Redis 操作就不在 Seata 全局事务范围内，即使失败也不回滚订单。
+            // ==================== 步骤 7.5：写本地消息表（与订单事务原子提交） ====================
+            // 消息表和订单在同一个 Seata 全局事务中，订单存下来消息一定存下来
+            Long messageId = orderMessageService.createMessage(
+                    order.getId(), "ORDER_CREATE", JSON.toJSONString(order));
+
+            // ==================== 步骤 8：注册事务后回调（ES、Redis、MQ） ====================
+            // 事务提交成功后，异步同步 ES/Redis 和发送 MQ 消息
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        // 事务提交成功后才执行这里的代码
                         try {
+                            // 1. ES + Redis 同步
                             for (CartPromotionItem cartItem : cartPromotionItemList) {
                                 Long productId = cartItem.getProductId();
-                                
-                                // 1. 清理商品详情缓存
                                 cacheService.invalidate("pms:product:" + productId);
-                                log.info("已清理商品 {} 的 Redis 缓存", productId);
-                                
-                                // 2. 同步商品到 ES（更新销量、库存等）
                                 syncProductToEs(productId);
                             }
+                            log.info("订单 {} 的 ES/Redis 同步完成", order.getId());
                         } catch (Exception e) {
-                            // 辅助数据同步失败只记录日志，不影响订单生成
-                            log.error("订单生成成功，但 ES/Redis 同步失败，稍后由定时任务补偿", e);
+                            log.error("订单 {} 的 ES/Redis 同步失败，稍后由补偿任务重试", order.getId(), e);
+                        }
+
+                        // 2. 发送 RabbitMQ 消息（通知下游：履约服务、通知服务）
+                        try {
+                            rabbitTemplate.convertAndSend(
+                                    RabbitMQConfig.ORDER_EXCHANGE,
+                                    RabbitMQConfig.ORDER_CREATE_ROUTING_KEY,
+                                    JSON.toJSONString(order));
+                            // 消息发送成功，更新消息表状态
+                            orderMessageService.updateToSent(messageId);
+                            log.info("订单 {} 的消息已发送到 MQ", order.getId());
+                        } catch (Exception e) {
+                            // MQ 发送失败不抛异常——补偿调度器会重试待发送的消息
+                            log.error("订单 {} 的 MQ 消息发送失败，messageId: {}，补偿任务将重试",
+                                    order.getId(), messageId, e);
                         }
                     }
                 });

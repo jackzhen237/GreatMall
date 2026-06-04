@@ -58,4 +58,10 @@ public interface PmsFeignClient {
             @RequestParam(value = "pageSize", defaultValue = "100") Integer pageSize
     );
 
+    /**
+     * 获取所有门店列表（用于 GeoHash 索引初始化）
+     */
+    @GetMapping("/store/listAll")
+    Result<List<org.example.mall_tiny01.dto.StoreInfo>> listAllStores();
+
 }
