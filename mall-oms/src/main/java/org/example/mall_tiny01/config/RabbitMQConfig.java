@@ -61,6 +61,36 @@ public class RabbitMQConfig {
     public static final String ORDER_TIMEOUT_QUEUE = "order.timeout.queue";
 
     /**
+     * 配送完成队列
+     */
+    public static final String DELIVERY_COMPLETED_QUEUE = "delivery.completed.queue";
+
+    /**
+     * 配送完成路由键
+     */
+    public static final String DELIVERY_COMPLETED_ROUTING_KEY = "delivery.completed";
+
+    /**
+     * 骑手派单通知队列
+     */
+    public static final String RIDER_DISPATCH_QUEUE = "rider.dispatch.queue";
+
+    /**
+     * 骑手派单通知路由键
+     */
+    public static final String RIDER_DISPATCH_ROUTING_KEY = "rider.dispatch";
+
+    /**
+     * 地址编码队列（Agent 消费）
+     */
+    public static final String ADDR_GEOCODE_QUEUE = "addr.geocode.queue";
+
+    /**
+     * 地址编码路由键
+     */
+    public static final String ADDR_GEOCODE_ROUTING_KEY = "addr.geocode";
+
+    /**
      * 订单超时路由键
      */
     public static final String ORDER_TIMEOUT_ROUTING_KEY = "order.timeout";
@@ -144,6 +174,59 @@ public class RabbitMQConfig {
                 .noargs();
     }
 
+    // ==================== 地址编码队列（Agent 消费） ====================
+
+    @Bean
+    public Queue addrGeocodeQueue() {
+        return QueueBuilder.durable(ADDR_GEOCODE_QUEUE).build();
+    }
+
+    @Bean
+    public Binding addrGeocodeBinding() {
+        return BindingBuilder.bind(addrGeocodeQueue())
+                .to(orderExchange())
+                .with(ADDR_GEOCODE_ROUTING_KEY)
+                .noargs();
+    }
+
+    // ==================== 配送完成事件队列 ====================
+
+    @Bean
+    public Queue deliveryCompletedQueue() {
+        return QueueBuilder.durable(DELIVERY_COMPLETED_QUEUE)
+                .deadLetterExchange(ORDER_EXCHANGE)
+                .deadLetterRoutingKey(ORDER_CREATE_DLX_QUEUE)
+                .ttl(600000)
+                .build();
+    }
+
+    @Bean
+    public Binding deliveryCompletedBinding() {
+        return BindingBuilder.bind(deliveryCompletedQueue())
+                .to(orderExchange())
+                .with(DELIVERY_COMPLETED_ROUTING_KEY)
+                .noargs();
+    }
+
+    // ==================== 骑手派单通知队列 ====================
+
+    @Bean
+    public Queue riderDispatchQueue() {
+        return QueueBuilder.durable(RIDER_DISPATCH_QUEUE)
+                .deadLetterExchange(ORDER_EXCHANGE)
+                .deadLetterRoutingKey(ORDER_CREATE_DLX_QUEUE)
+                .ttl(600000) // 10分钟未消费进DLX
+                .build();
+    }
+
+    @Bean
+    public Binding riderDispatchBinding() {
+        return BindingBuilder.bind(riderDispatchQueue())
+                .to(orderExchange())
+                .with(RIDER_DISPATCH_ROUTING_KEY)
+                .noargs();
+    }
+
     // ==================== 订单超时取消（延迟队列） ====================
 
     /**
@@ -215,7 +298,7 @@ public class RabbitMQConfig {
     }
 
     /**
-     * 消费者监听容器工厂
+     * 消费者监听容器工厂（Jackson 转换器，用于处理 JSON 消息）
      */
     @Bean
     public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(ConnectionFactory connectionFactory) {
@@ -223,6 +306,18 @@ public class RabbitMQConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(jackson2JsonMessageConverter());
         factory.setPrefetchCount(prefetchCount);
+        factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
+        return factory;
+    }
+
+    /**
+     * 文本消费者工厂（String 转换器，用于 addr.geocode 等纯文本队列）
+     */
+    @Bean
+    public SimpleRabbitListenerContainerFactory textListenerContainerFactory(ConnectionFactory connectionFactory) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setPrefetchCount(1);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
         return factory;
     }

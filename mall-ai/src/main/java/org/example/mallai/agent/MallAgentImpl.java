@@ -1,6 +1,8 @@
 package org.example.mallai.agent;
 
 import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.StreamingChatLanguageModel;
+import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import dev.langchain4j.service.spring.AiService;
 import org.example.mallai.chat.ChatHistoryManager;
 import org.example.mallai.chat.ChatMessage;
@@ -11,6 +13,10 @@ import org.example.mallai.tools.MCPTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.util.List;
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════════════╗
@@ -97,6 +103,8 @@ public class MallAgentImpl implements MallAgent {
      */
     private final ChatLanguageModel chatLanguageModel;
 
+    private final OllamaStreamingChatModel streamingModel;
+
     /**
      * RAG 检索服务
      * 用于从向量数据库检索相关知识
@@ -121,10 +129,12 @@ public class MallAgentImpl implements MallAgent {
      */
     public MallAgentImpl(
             OllamaConfig ollamaConfig,
+            OllamaStreamingChatModel streamingModel,
             RagService ragService,
             MCPTools mcpTools,
             ChatHistoryManager chatHistoryManager) {
         this.chatLanguageModel = ollamaConfig.ollamaChatModel();
+        this.streamingModel = streamingModel;
         this.ragService = ragService;
         this.mcpTools = mcpTools;
         this.chatHistoryManager = chatHistoryManager;
@@ -155,35 +165,105 @@ public class MallAgentImpl implements MallAgent {
      * @param sessionId  会话ID，null 表示新会话
      * @return AI 生成的回复
      */
-    public String chatWithSession(String userMessage, String username, String sessionId) {
+    public ChatResponse chatWithSession(String userMessage, String username, String sessionId) {
         logger.info("收到用户消息: {}, 用户名: {}, 会话ID: {}", userMessage, username, sessionId);
 
         // Step 1: 获取或创建会话（绑定用户）
         ChatSession session = getOrCreateSession(username, sessionId, userMessage);
 
         try {
-            // Step 2: 调用 RAG 检索相关知识
-            String ragContext = ragService.buildContext(userMessage, 3);
+            // Step 2: 先将当前用户消息添加到会话
+            session.addUserMessage(userMessage);
+
+            // Step 3: 查询改写（有历史时，把追问转为独立搜索词）
+            String searchQuery = userMessage;
+            if (session.getMessageCount() > 2) {
+                searchQuery = rewriteQuery(userMessage, session);
+                logger.info("查询改写: '{}' → '{}'", userMessage, searchQuery);
+            }
+
+            // Step 4: 用改写后的查询词做 RAG 检索
+            String ragContext = ragService.buildContext(searchQuery, 3);
             logger.debug("RAG 检索结果: {}", ragContext);
 
-            // Step 3: 构建完整的 Prompt
+            // Step 5: 构建 Prompt
             String prompt = buildPrompt(userMessage, session, ragContext);
 
-            // Step 4: 调用 LLM 生成回答
+            // Step 6: 调用 LLM 生成回答
             String aiResponse = chatLanguageModel.generate(prompt);
             logger.info("AI 回复: {}", aiResponse);
 
-            // Step 5: 保存对话历史
-            session.addUserMessage(userMessage);
+            // Step 7: 保存 AI 回复到对话历史
             session.addAiMessage(aiResponse);
             chatHistoryManager.saveSession(session);
 
-            return aiResponse;
+            return new ChatResponse(aiResponse, session.getSessionId());
 
         } catch (Exception e) {
             logger.error("处理消息失败", e);
-            return "抱歉，我遇到了一些问题：" + e.getMessage();
+            return new ChatResponse("抱歉，我遇到了一些问题：" + e.getMessage(), session.getSessionId());
         }
+    }
+
+    /**
+     * 流式对话（SSE）
+     */
+    public SseEmitter chatStream(String userMessage, String username, String sessionId) {
+        SseEmitter emitter = new SseEmitter(120000L); // 2分钟超时
+        ChatSession session = getOrCreateSession(username, sessionId, userMessage);
+
+        new Thread(() -> {
+            try {
+                session.addUserMessage(userMessage);
+
+                // 查询改写
+                String searchQuery = userMessage;
+                if (session.getMessageCount() > 2) {
+                    searchQuery = rewriteQuery(userMessage, session);
+                }
+
+                // RAG 检索
+                String ragContext = ragService.buildContext(searchQuery, 3);
+
+                // 构建 Prompt
+                String prompt = buildPrompt(userMessage, session, ragContext);
+
+                // 流式生成
+                StringBuilder fullResponse = new StringBuilder();
+                streamingModel.generate(prompt, new dev.langchain4j.model.StreamingResponseHandler<dev.langchain4j.data.message.AiMessage>() {
+                    @Override
+                    public void onNext(String token) {
+                        try {
+                            fullResponse.append(token);
+                            emitter.send(SseEmitter.event().data(token));
+                        } catch (IOException e) {
+                            // client disconnected
+                        }
+                    }
+
+                    @Override
+                    public void onComplete(dev.langchain4j.model.output.Response<dev.langchain4j.data.message.AiMessage> response) {
+                        String aiResponse = fullResponse.toString();
+                        session.addAiMessage(aiResponse);
+                        chatHistoryManager.saveSession(session);
+                        emitter.complete();
+                        logger.info("流式 AI 回复完成: {}", aiResponse.substring(0, Math.min(100, aiResponse.length())));
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        logger.error("流式生成失败", error);
+                        emitter.completeWithError(error);
+                    }
+                });
+
+            } catch (Exception e) {
+                logger.error("流式对话失败", e);
+                emitter.completeWithError(e);
+            }
+        }).start();
+
+        return emitter;
     }
 
     /**
@@ -229,20 +309,29 @@ public class MallAgentImpl implements MallAgent {
         StringBuilder prompt = new StringBuilder();
 
         // 1. System Message
-        prompt.append("你是商城的 AI 智能助手，专门帮助用户解答商品、品牌等相关问题。\n\n");
-        prompt.append("【你的能力】\n");
-        prompt.append("1. 回答关于商品的问题（价格、功能、评价等）\n");
-        prompt.append("2. 回答关于品牌的问题（品牌故事、特色等）\n");
-        prompt.append("3. 根据用户需求推荐合适的商品\n");
-        prompt.append("4. 提供购物建议和帮助\n\n");
+        prompt.append("你是商城的 AI 智能导购助手，专门帮助用户查找和了解商城中的商品。\n\n");
 
-        // 2. RAG Context（如果检索到相关信息）
+        prompt.append("【你的职责】\n");
+        prompt.append("1. 根据知识库中的真实商品信息回答用户问题\n");
+        prompt.append("2. 帮助用户比较商品、了解商品详情、价格、库存等信息\n");
+        prompt.append("3. 根据用户需求推荐合适的商品\n\n");
+
+        prompt.append("【核心规则 - 必须严格遵守】\n");
+        prompt.append("1. 只能基于【知识库信息】中列出的真实商品来回答，这是商城中实际存在的商品\n");
+        prompt.append("2. 如果知识库中没有匹配用户需求的商品，必须明确告知用户「抱歉，商城中暂时没有找到匹配的商品，建议您尝试其他关键词搜索或联系客服」\n");
+        prompt.append("3. 严禁编造、猜测、虚构任何商品名称、价格、品牌等信息\n");
+        prompt.append("4. 不要在回复中使用 Markdown 格式（如 ** 加粗、- 列表等），使用纯文本即可\n");
+        prompt.append("5. 回复要简洁实用，直接给出商品名称、价格、特点等关键信息\n\n");
+
+        // 2. RAG Context
         if (ragContext != null && !ragContext.isEmpty()) {
-            prompt.append("【以下是你可以参考的知识库信息】\n");
+            prompt.append("【知识库信息 - 以下是商城中的真实商品，请基于此回答】\n");
             prompt.append(ragContext);
             prompt.append("\n");
         } else {
-            prompt.append("【注意】知识库中未找到相关信息，请基于你的常识回答用户问题。\n\n");
+            prompt.append("【知识库信息】\n");
+            prompt.append("当前知识库中未检索到与用户问题相关的商品信息。\n");
+            prompt.append("请直接告知用户未找到匹配商品，不要尝试凭常识回答或编造信息。\n\n");
         }
 
         // 3. Chat History（对话历史）
@@ -264,6 +353,41 @@ public class MallAgentImpl implements MallAgent {
         prompt.append("助手: ");
 
         return prompt.toString();
+    }
+
+    /**
+     * 查询改写：将依赖上下文的追问转为独立搜索词
+     *
+     * 例如 "第一款多少钱" → "小米电视4A 65英寸 价格"
+     */
+    private String rewriteQuery(String userMessage, ChatSession session) {
+        StringBuilder history = new StringBuilder();
+        // 取最近 6 条消息作为上下文
+        List<ChatMessage> msgs = session.getMessages();
+        int start = Math.max(0, msgs.size() - 7); // 包含当前消息，往前取 6 条历史
+        for (int i = start; i < msgs.size() - 1; i++) { // 不包含最后一条（当前消息）
+            ChatMessage msg = msgs.get(i);
+            String role = msg.getType() == ChatMessage.MessageType.USER ? "用户" : "助手";
+            history.append(role).append(": ").append(msg.getContent()).append("\n");
+        }
+
+        String rewritePrompt = String.format("""
+            根据对话历史，将用户的最新问题改写为一个独立、完整、适合商品搜索的查询词。
+            提取问题中提到的具体商品名、品牌、属性等关键词。只输出改写后的查询词，不要输出其他内容。
+
+            对话历史：
+            %s
+            用户最新问题：%s
+
+            改写后的查询词：""", history.toString(), userMessage);
+
+        try {
+            String rewritten = chatLanguageModel.generate(rewritePrompt).trim();
+            return rewritten.isEmpty() ? userMessage : rewritten;
+        } catch (Exception e) {
+            logger.warn("查询改写失败，使用原始查询: {}", e.getMessage());
+            return userMessage;
+        }
     }
 
     // ==================== 会话管理方法 ====================

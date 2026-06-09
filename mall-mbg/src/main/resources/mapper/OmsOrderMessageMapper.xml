@@ -6,7 +6,7 @@
         <id column="id" jdbcType="BIGINT" property="id" />
         <result column="order_id" jdbcType="BIGINT" property="orderId" />
         <result column="business_type" jdbcType="VARCHAR" property="businessType" />
-        <result column="message_content" jdbcType="TEXT" property="messageContent" />
+        <result column="message_content" jdbcType="VARCHAR" property="messageContent" />
         <result column="status" jdbcType="INTEGER" property="status" />
         <result column="retry_count" jdbcType="INTEGER" property="retryCount" />
         <result column="max_retry" jdbcType="INTEGER" property="maxRetry" />
@@ -75,6 +75,12 @@
     <update id="updateToFailed">
         UPDATE oms_order_message
         SET status = 3, error_message = #{errorMessage}, update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateMessageContent">
+        UPDATE oms_order_message
+        SET message_content = #{messageContent}, update_time = NOW()
         WHERE id = #{id}
     </update>
 

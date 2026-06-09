@@ -3,13 +3,21 @@ package org.example.mall_tiny01.consumer;
 import com.alibaba.fastjson.JSON;
 import lombok.extern.slf4j.Slf4j;
 import org.example.mall_tiny01.config.RabbitMQConfig;
+import org.example.mall_tiny01.dto.SkuStockReduceDto;
+import org.example.mall_tiny01.feign.PmsFeignClient;
+import org.example.mall_tiny01.mbg.mapper.OmsOrderItemMapper;
 import org.example.mall_tiny01.mbg.mapper.OmsOrderMapper;
 import org.example.mall_tiny01.mbg.model.OmsOrder;
+import org.example.mall_tiny01.mbg.model.OmsOrderItem;
 import org.example.mall_tiny01.mbg.model.OmsOrderMessage;
 import org.example.mall_tiny01.service.OrderMessageService;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 订单超时取消消费者 —— 监听延迟 20 分钟后的超时消息。
@@ -33,6 +41,15 @@ public class OrderTimeoutConsumer {
 
     @Autowired
     private OmsOrderMapper orderMapper;
+
+    @Autowired
+    private OmsOrderItemMapper orderItemMapper;
+
+    @Autowired
+    private PmsFeignClient pmsFeignClient;
+
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
 
     @Autowired
     private OrderMessageService orderMessageService;
@@ -85,7 +102,11 @@ public class OrderTimeoutConsumer {
             int rows = orderMapper.updateByPrimaryKeySelective(order);
 
             if (rows > 0) {
-                log.info("订单 {} 超时未支付，已自动取消", orderId);
+                // 回滚 Redis 预扣库存
+                rollbackRedisStock(orderId);
+                // 清理订单→购物车映射 Key
+                stringRedisTemplate.delete("order:cart:" + orderId);
+                log.info("订单 {} 超时未支付，已自动取消，库存已回滚", orderId);
                 orderMessageService.updateToCompleted(orderMsg.getId());
             } else {
                 log.error("订单 {} 取消失败，数据库更新返回 0", orderId);
@@ -99,6 +120,25 @@ public class OrderTimeoutConsumer {
                     orderMsg.getId(),
                     orderMsg.getRetryCount() != null ? orderMsg.getRetryCount() + 1 : 1);
             throw e; // 抛异常触发 RabbitMQ re-queue
+        }
+    }
+
+    /**
+     * 回滚 Redis 预扣库存
+     */
+    private void rollbackRedisStock(Long orderId) {
+        try {
+            List<OmsOrderItem> items = orderItemMapper.listByOrderId(orderId);
+            if (items == null || items.isEmpty()) return;
+
+            List<SkuStockReduceDto> reduceList = items.stream()
+                    .map(item -> new SkuStockReduceDto(item.getProductSkuId(), item.getProductQuantity()))
+                    .collect(Collectors.toList());
+
+            pmsFeignClient.batchRedisRollbackStock(reduceList);
+            log.info("订单 {} 的Redis库存已回滚，共 {} 个SKU", orderId, reduceList.size());
+        } catch (Exception e) {
+            log.error("订单 {} 的Redis库存回滚失败", orderId, e);
         }
     }
 }

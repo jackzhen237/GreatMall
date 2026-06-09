@@ -67,4 +67,16 @@ public interface OmsOrderMapper {
     int deleteByIds(@Param("ids") List<Long> ids);
 
     int closeByIds(@Param("ids") List<Long> ids, @Param("note") String note);
+
+    /** 查询可抢订单（待发货且未分配骑手） */
+    List<OmsOrder> selectGrabableOrders(@Param("limit") int limit);
+
+    /** 根据骑手ID查询订单 */
+    List<OmsOrder> selectByRiderId(@Param("riderId") Long riderId, @Param("status") Integer status);
+
+    /** 抢单：原子更新骑手ID和状态，返回影响行数（0=已被抢） */
+    int grabOrder(@Param("orderId") Long orderId, @Param("riderId") Long riderId);
+
+    /** 根据订单号查询订单 */
+    OmsOrder selectByOrderSn(@Param("orderSn") String orderSn);
 }

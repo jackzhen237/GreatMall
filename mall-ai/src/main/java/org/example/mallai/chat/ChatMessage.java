@@ -31,9 +31,11 @@ public class ChatMessage {
      * 消息类型枚举
      */
     public enum MessageType {
-        USER,   // 用户消息
-        AI,     // AI 回复
-        SYSTEM  // 系统消息
+        USER,    // 普通用户消息
+        AI,      // AI 回复
+        SYSTEM,  // 系统消息（状态变更、通知）
+        RIDER,   // 骑手消息
+        CUSTOMER // 顾客消息（订单用户）
     }
 
     /**
@@ -50,6 +52,9 @@ public class ChatMessage {
      * 消息时间
      */
     private LocalDateTime timestamp;
+
+    /** 无参构造函数（Jackson 反序列化需要） */
+    protected ChatMessage() {}
 
     /**
      * 构造函数

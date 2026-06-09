@@ -23,10 +23,6 @@ public class PmsStore implements Serializable {
 
     private String address;
 
-    private Double latitude;
-
-    private Double longitude;
-
     private String phone;
 
     private String businessHours;

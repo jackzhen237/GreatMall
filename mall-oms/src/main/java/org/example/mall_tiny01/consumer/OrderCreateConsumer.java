@@ -1,14 +1,12 @@
 package org.example.mall_tiny01.consumer;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.alibaba.fastjson.JSON;
 import lombok.extern.slf4j.Slf4j;
 import org.example.mall_tiny01.config.RabbitMQConfig;
+import org.example.mall_tiny01.dto.OrderCreateMessage;
 import org.example.mall_tiny01.dto.SkuStockReduceDto;
 import org.example.mall_tiny01.feign.PmsFeignClient;
 import org.example.mall_tiny01.feign.UmsFeignClient;
-import org.example.mall_tiny01.mbg.mapper.OmsOrderMessageMapper;
-import org.example.mall_tiny01.mbg.model.OmsOrderMessage;
 import org.example.mall_tiny01.service.OrderMessageService;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,12 +42,8 @@ public class OrderCreateConsumer {
     @Autowired
     private OrderMessageService orderMessageService;
 
-    @Autowired
-    private ObjectMapper objectMapper;
-
     // Redis Key 前缀
     private static final String PROCESSED_KEY_PREFIX = "order:processed:";
-    private static final String STOCK_KEY_PREFIX = "stock:sku:";
 
     /**
      * 消费订单创建消息
@@ -59,8 +53,8 @@ public class OrderCreateConsumer {
         log.info("收到订单创建消息: {}", message);
 
         try {
-            // 解析消息
-            OrderMessageDTO dto = objectMapper.readValue(message, OrderMessageDTO.class);
+            // 解析消息（发送端用的 Fastjson，这里保持一致）
+            OrderCreateMessage dto = JSON.parseObject(message, OrderCreateMessage.class);
             Long orderId = dto.getOrderId();
             Long memberId = dto.getMemberId();
 
@@ -73,7 +67,7 @@ public class OrderCreateConsumer {
             }
 
             try {
-                // 2. MySQL库存扣减
+                // 2. MySQL库存扣减（唯一入口——同步代码已不再直接扣MySQL）
                 boolean stockSuccess = deductMysqlStock(dto.getSkuList());
                 if (!stockSuccess) {
                     log.error("MySQL库存扣减失败 - orderId: {}", orderId);
@@ -91,7 +85,7 @@ public class OrderCreateConsumer {
                 // 5. 标记处理完成
                 stringRedisTemplate.opsForValue().set(processedKey, "1", 24, TimeUnit.HOURS);
 
-                // 6. 更新消息状态为已完成
+                // 6. 更新消息表状态为已完成
                 orderMessageService.updateToCompleted(dto.getMessageId());
 
                 log.info("订单消息处理完成 - orderId: {}", orderId);
@@ -99,11 +93,12 @@ public class OrderCreateConsumer {
             } catch (Exception e) {
                 // 处理失败，记录日志，由定时任务重试
                 log.error("订单消息处理失败 - orderId: {}", orderId, e);
-                // 不抛异常，让消息被ACK，由定时任务补偿
+                // 不抛异常，让消息被ACK，由补偿调度器重试
             }
 
         } catch (Exception e) {
-            log.error("解析订单消息失败: {}", message, e);
+            // 旧版本补偿调度器错投了非JSON消息(如送达通知文案), 直接ACK丢弃
+            log.warn("订单消息格式错误已丢弃: {}", message);
         }
     }
 
@@ -148,55 +143,4 @@ public class OrderCreateConsumer {
         }
     }
 
-    /**
-     * 订单消息DTO
-     */
-    public static class OrderMessageDTO {
-        private Long messageId;
-        private Long orderId;
-        private Long memberId;
-        private Integer useIntegration;
-        private List<SkuStockReduceDto> skuList;
-
-        // Getters and Setters
-        public Long getMessageId() {
-            return messageId;
-        }
-
-        public void setMessageId(Long messageId) {
-            this.messageId = messageId;
-        }
-
-        public Long getOrderId() {
-            return orderId;
-        }
-
-        public void setOrderId(Long orderId) {
-            this.orderId = orderId;
-        }
-
-        public Long getMemberId() {
-            return memberId;
-        }
-
-        public void setMemberId(Long memberId) {
-            this.memberId = memberId;
-        }
-
-        public Integer getUseIntegration() {
-            return useIntegration;
-        }
-
-        public void setUseIntegration(Integer useIntegration) {
-            this.useIntegration = useIntegration;
-        }
-
-        public List<SkuStockReduceDto> getSkuList() {
-            return skuList;
-        }
-
-        public void setSkuList(List<SkuStockReduceDto> skuList) {
-            this.skuList = skuList;
-        }
-    }
 }

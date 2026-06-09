@@ -51,6 +51,12 @@
     <result column="receive_time" jdbcType="TIMESTAMP" property="receiveTime" />
     <result column="comment_time" jdbcType="TIMESTAMP" property="commentTime" />
     <result column="modify_time" jdbcType="TIMESTAMP" property="modifyTime" />
+    <result column="rider_id" jdbcType="BIGINT" property="riderId" />
+    <result column="rider_name" jdbcType="VARCHAR" property="riderName" />
+    <result column="rider_phone" jdbcType="VARCHAR" property="riderPhone" />
+    <result column="delivery_status" jdbcType="INTEGER" property="deliveryStatus" />
+    <result column="estimated_delivery_time" jdbcType="TIMESTAMP" property="estimatedDeliveryTime" />
+    <result column="delivery_distance" jdbcType="DOUBLE" property="deliveryDistance" />
   </resultMap>
   <sql id="Base_Column_List">
     <!--
@@ -61,10 +67,11 @@
     id, member_id, coupon_id, order_sn, create_time, member_username, total_amount, pay_amount, 
     freight_amount, promotion_amount, integration_amount, coupon_amount, discount_amount, 
     pay_type, source_type, status, order_type, delivery_company, delivery_sn, auto_confirm_day, 
-    integration, growth, promotion_info, bill_type, bill_header, bill_content, bill_receiver_phone, 
-    bill_receiver_email, receiver_name, receiver_phone, receiver_post_code, receiver_province, 
-    receiver_city, receiver_region, receiver_detail_address, note, confirm_status, delete_status, 
-    use_integration, payment_time, delivery_time, receive_time, comment_time, modify_time
+    integration, growth, promotion_info, bill_type, bill_header, bill_content, bill_receiver_phone,
+    bill_receiver_email, receiver_name, receiver_phone, receiver_post_code, receiver_province,
+    receiver_city, receiver_region, receiver_detail_address, note, confirm_status, delete_status,
+    use_integration, payment_time, delivery_time, receive_time, comment_time, modify_time,
+    rider_id, rider_name, rider_phone, delivery_status, estimated_delivery_time, delivery_distance
   </sql>
   <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
     <!--
@@ -638,6 +645,50 @@
     SELECT * FROM oms_order
     WHERE status = 0
     AND create_time &lt; DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE)
+  </select>
+
+  <!-- 查询可抢订单：待发货 + 未分配骑手 + 未删除 -->
+  <select id="selectGrabableOrders" resultMap="BaseResultMap">
+    SELECT <include refid="Base_Column_List" />
+    FROM oms_order
+    WHERE status = 1
+    AND (delivery_status IS NULL OR delivery_status = 0)
+    AND (rider_id IS NULL OR rider_id = 0)
+    AND (delete_status IS NULL OR delete_status = 0)
+    ORDER BY create_time DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 查询骑手已分配的订单 -->
+  <select id="selectByRiderId" resultMap="BaseResultMap">
+    SELECT <include refid="Base_Column_List" />
+    FROM oms_order
+    WHERE rider_id = #{riderId,jdbcType=BIGINT}
+    <if test="status != null">
+      AND status = #{status,jdbcType=INTEGER}
+    </if>
+    AND (delete_status IS NULL OR delete_status = 0)
+    ORDER BY create_time DESC
+  </select>
+
+  <!-- 抢单：原子更新 riderId + deliveryStatus -->
+  <update id="grabOrder">
+    UPDATE oms_order
+    SET rider_id = #{riderId,jdbcType=BIGINT},
+        delivery_status = 1,
+        status = 2
+    WHERE id = #{orderId,jdbcType=BIGINT}
+    AND status = 1
+    AND (rider_id IS NULL OR rider_id = 0)
+    AND (delete_status IS NULL OR delete_status = 0)
+  </update>
+
+  <!-- 根据订单号查询订单（用于Alipay回调） -->
+  <select id="selectByOrderSn" resultMap="BaseResultMap">
+    SELECT * FROM oms_order
+    WHERE order_sn = #{orderSn,jdbcType=VARCHAR}
+    AND (delete_status IS NULL OR delete_status = 0)
+    LIMIT 1
   </select>
 
 </mapper>

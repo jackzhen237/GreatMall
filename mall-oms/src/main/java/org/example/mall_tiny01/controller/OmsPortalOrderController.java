@@ -3,8 +3,11 @@ package org.example.mall_tiny01.controller;
 import com.alibaba.csp.sentinel.annotation.SentinelResource;
 import com.alibaba.csp.sentinel.slots.block.BlockException;
 import org.example.mall_tiny01.component.UserContext;
+import org.example.mall_tiny01.dto.ConfirmOrderParam;
 import org.example.mall_tiny01.dto.ConfirmOrderResult;
 import org.example.mall_tiny01.dto.OmsOrderDetail;
+import org.example.mall_tiny01.dto.OrderParam;
+import org.example.mall_tiny01.dto.OrderResult;
 import org.example.mall_tiny01.dto.PageResult;
 import org.example.mall_tiny01.dto.Result;
 import org.example.mall_tiny01.feign.UmsFeignClient;
@@ -16,11 +19,13 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 import io.swagger.annotations.Api;
+import lombok.extern.slf4j.Slf4j;
 import io.swagger.annotations.ApiOperation;
 
 @RestController
 @RequestMapping("/order")
 @Api(tags = "订单管理")
+@Slf4j
 public class OmsPortalOrderController {
 
     @Autowired
@@ -31,13 +36,17 @@ public class OmsPortalOrderController {
 
     @PostMapping("/generateConfirmOrder")
     @ApiOperation("根据购物车信息生成确认单")
-    public Result<ConfirmOrderResult> generateConfirmOrder(@RequestBody List<Long> cartIds) {
+    public Result<ConfirmOrderResult> generateConfirmOrder(@RequestBody ConfirmOrderParam param) {
+        log.info("收到 generateConfirmOrder 请求，param: {}", param);
         try {
             String username = UserContext.getUsername();
+            log.info("当前用户: {}", username);
             UmsMember member = getMemberByUsername(username);
-            ConfirmOrderResult result = orderService.generateConfirmOrder(member.getId(), cartIds);
+            log.info("会员信息: {}", member);
+            ConfirmOrderResult result = orderService.generateConfirmOrder(member.getId(), param.getCartIds(), param.getAddressId());
             return Result.success(result);
         } catch (Exception e) {
+            log.error("generateConfirmOrder 失败: ", e);
             return Result.error(e.getMessage());
         }
     }
@@ -54,28 +63,25 @@ public class OmsPortalOrderController {
     @ApiOperation("生成订单")
     @PostMapping("/generate")
     @SentinelResource(value = "generateOrder" , blockHandler = "orderRateLimitBlock")
-    public Result<Long> generateOrder(
-            @RequestParam("cartIds") List<Long> cartIds,
-            @RequestParam("couponId") Long couponId,
-            @RequestParam("memberReceiveAddressId") Long memberReceiveAddressId,
-            @RequestParam("payType") Integer payType,
-            @RequestParam("useIntegration") Integer useIntegration,
-            @RequestParam("orderUuid") String orderUuid) {
-
-        Long memberId = UserContext.getCurrentMemberId();
-        Long orderId = orderService.generateOrder(memberId, cartIds, couponId,
-                memberReceiveAddressId, payType, useIntegration, orderUuid);
-        return Result.success(orderId);
+    public Result<OrderResult> generateOrder(@RequestBody OrderParam orderParam) {
+        String username = UserContext.getUsername();
+        UmsMember member = getMemberByUsername(username);
+        OrderResult result = orderService.generateOrder(
+                member.getId(),
+                orderParam.getCartIds(),
+                orderParam.getCouponId(),
+                orderParam.getMemberReceiveAddressId(),
+                orderParam.getPayType(),
+                orderParam.getUseIntegration(),
+                orderParam.getOrderUuid());
+        return Result.success(result);
     }
 
     /**
      * Sentinel 限流降级方法 —— 排队超时或 QPS 超阈值时自动调用。
      * 签名必须与原方法一致，末尾多加一个 BlockException。
      */
-    public Result<Long> orderRateLimitBlock(
-            List<Long> cartIds, Long couponId, Long memberReceiveAddressId,
-            Integer payType, Integer useIntegration, String orderUuid,
-            BlockException e) {
+    public Result<Long> orderRateLimitBlock(OrderParam orderParam, BlockException e) {
         return Result.error("当前下单人数过多，请稍后重试");
     }
 
@@ -84,7 +90,7 @@ public class OmsPortalOrderController {
     public Result<PageResult<OmsOrderDetail>> listOrder(
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "5") Integer pageSize,
-            @RequestParam Integer status) {
+            @RequestParam(required = false) Integer status) {
         try {
             String username = UserContext.getUsername();
             UmsMember member = getMemberByUsername(username);
@@ -101,6 +107,17 @@ public class OmsPortalOrderController {
     public Result paySuccess(@RequestParam Long orderId, @RequestParam Integer payType) {
         try {
             orderService.paySuccess(orderId, payType);
+            return Result.success("支付成功");
+        } catch (Exception e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    @PostMapping("/payCallback")
+    @ApiOperation("支付宝异步通知回调——根据outTradeNo完成支付")
+    public Result payCallback(@RequestParam String outTradeNo, @RequestParam String tradeNo) {
+        try {
+            orderService.paySuccessBySn(outTradeNo, tradeNo);
             return Result.success("支付成功");
         } catch (Exception e) {
             return Result.error(e.getMessage());

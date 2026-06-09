@@ -60,9 +60,18 @@ public interface StoreService {
 
     /**
      * 初始化门店 GeoHash 索引
-     * TODO: 系统启动时调用，将所有门店坐标加入 Redis GEO
      */
     void initStoreGeoIndex();
+
+    /**
+     * 根据商品ID列表查对应门店ID+地址文本。
+     */
+    List<Map<String, Object>> getStoreAddressesByProductIds(List<Long> productIds);
+
+    /**
+     * 根据商品ID列表查门店并逐店地理编码存入 Redis GEO（供 OMS calcDistance 调用）。
+     */
+    void geocodeStoresByProductIds(List<Long> productIds);
 
     /**
      * 获取所有门店列表

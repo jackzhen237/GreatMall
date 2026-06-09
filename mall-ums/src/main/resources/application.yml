@@ -7,7 +7,7 @@ spring:
   application:
     name: mall-ums
   datasource:
-    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
     username: root
     password: 123456
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -24,7 +24,7 @@ spring:
         password: Zhc5gu7Vs778
   data:
     redis:
-      host: 192.168.158.130
+      host: localhost
       port: 6379
       database: 0
 
@@ -82,3 +82,19 @@ springdoc:
     enabled: true
     path: /swagger-ui.html
   default-produces-media-type: application/json
+
+# ========== Linux 部署环境 ==========
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: 123456
+  data:
+    redis:
+      host: 192.168.158.130
+      port: 6379
+      database: 0

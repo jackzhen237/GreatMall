@@ -6,15 +6,9 @@ import org.example.mall_tiny01.dto.Result;
 import org.example.mall_tiny01.mbg.mapper.UmsMemberMapper;
 import org.example.mall_tiny01.mbg.model.UmsMember;
 import org.example.mall_tiny01.mbg.model.UmsMemberReceiveAddress;
-import org.example.mall_tiny01.service.MemberReceiveAddressService;
+import org.example.mall_tiny01.service.impl.AddressRedisService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
@@ -22,7 +16,7 @@ import java.util.List;
 @RequestMapping("/member/address")
 public class MemberReceiveAddressController {
     @Autowired
-    private MemberReceiveAddressService addressService;
+    private AddressRedisService addressRedisService;
 
     @Autowired
     private UmsMemberMapper memberMapper;
@@ -35,21 +29,15 @@ public class MemberReceiveAddressController {
         if (member != null) {
             address.setMemberId(member.getId());
         }
-        int count = addressService.add(address);
-        if (count > 0) {
-            return Result.success("添加成功");
-        }
-        return Result.error("添加失败");
+        Long id = addressRedisService.add(address);
+        return Result.success(id);
     }
 
     @PostMapping("/delete/{id}")
     @ApiOperation("删除收货地址")
     public Result delete(@PathVariable Long id) {
-        int count = addressService.delete(id);
-        if (count > 0) {
-            return Result.success("删除成功");
-        }
-        return Result.error("删除失败");
+        addressRedisService.delete(id);
+        return Result.success("删除成功");
     }
 
     @GetMapping("/list")
@@ -64,7 +52,7 @@ public class MemberReceiveAddressController {
         }
         List<UmsMemberReceiveAddress> list = null;
         if (memberId != null) {
-            list = addressService.list(memberId);
+            list = addressRedisService.list(memberId);
         }
         return Result.success(list);
     }
@@ -72,17 +60,15 @@ public class MemberReceiveAddressController {
     @PostMapping("/update/{id}")
     @ApiOperation("修改收货地址")
     public Result update(@PathVariable Long id, @RequestBody UmsMemberReceiveAddress address) {
-        int count = addressService.update(id, address);
-        if (count > 0) {
-            return Result.success("修改成功");
-        }
-        return Result.error("修改失败");
+        addressRedisService.delete(id);
+        Long newId = addressRedisService.add(address);
+        return Result.success(newId);
     }
 
     @GetMapping("/{id}")
     @ApiOperation("获取收货地址详情")
     public Result<UmsMemberReceiveAddress> getDetail(@PathVariable Long id) {
-        UmsMemberReceiveAddress address = addressService.getDetail(id);
+        UmsMemberReceiveAddress address = addressRedisService.getDetail(id);
         return Result.success(address);
     }
 }

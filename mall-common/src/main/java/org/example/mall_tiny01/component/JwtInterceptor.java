@@ -27,7 +27,17 @@ public class JwtInterceptor implements HandlerInterceptor {
         if (uri.equals("/") || uri.contains("/admin/login") || uri.contains("/login")) {
             return true;
         }
-        
+
+        // 放行支付宝支付页面（浏览器整页跳转，不带 token header）
+        if (uri.contains("/alipay")) {
+            return true;
+        }
+
+        // 放行 WebSocket（骑手端连接，通过 riderId 参数识别）
+        if (uri.contains("/ws/")) {
+            return true;
+        }
+
         // 放行 Swagger / Actuator / 静态资源
         if (uri.contains("/swagger-ui") || uri.contains("/v3/api-docs")
                 || uri.contains("/swagger-resources") || uri.contains("/webjars")

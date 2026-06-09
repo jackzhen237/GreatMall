@@ -7,6 +7,7 @@ import org.example.mall_tiny01.mbg.model.UmsMemberReceiveAddress;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.List;
@@ -26,7 +27,7 @@ public interface UmsFeignClient {
     @GetMapping("/member/address/{id}")
     Result<UmsMemberReceiveAddress> getAddressById(@PathVariable("id") Long id);
 
-    @GetMapping("/integrationConsumeSetting/{id}")
+    @GetMapping("/sso/integrationConsumeSetting/{id}")
     Result<UmsIntegrationConsumeSetting> getIntegrationConsumeSetting(@PathVariable("id") Long id);
 
     @GetMapping("/sso/decreaseIntegration")
@@ -38,4 +39,10 @@ public interface UmsFeignClient {
 
     @GetMapping("/rider/heartbeat")
     Result riderHeartbeat(@RequestParam("riderId") Long riderId);
+
+    @PostMapping("/rider/completeOrder")
+    Result<String> completeOrder(
+            @RequestParam("riderId") Long riderId,
+            @RequestParam("deliveryMinutes") Double deliveryMinutes
+    );
 }

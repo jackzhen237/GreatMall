@@ -244,4 +244,8 @@
       WHEN id = #{item.skuId} THEN #{item.quantity}
     </foreach>
   </update>
+
+  <select id="selectAll" resultMap="BaseResultMap">
+    SELECT * FROM pms_sku_stock
+  </select>
 </mapper>

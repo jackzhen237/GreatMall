@@ -132,4 +132,19 @@ public class OmsOrderServiceimpl implements OmsOrderService {
         
         return detail;
     }
+
+    @Override
+    public List<OmsOrder> getGrabableOrders(int limit) {
+        return omsOrderMapper.selectGrabableOrders(limit);
+    }
+
+    @Override
+    public boolean grabOrder(Long orderId, Long riderId) {
+        return omsOrderMapper.grabOrder(orderId, riderId) > 0;
+    }
+
+    @Override
+    public List<OmsOrder> getRiderOrders(Long riderId, Integer status) {
+        return omsOrderMapper.selectByRiderId(riderId, status);
+    }
 }

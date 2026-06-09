@@ -2,6 +2,7 @@ package org.example.mallai.rag;
 
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.Metadata;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -64,38 +65,63 @@ public class MallDocument {
      * @param attributes 商品属性 - 如：支持5G、屏幕尺寸、电池容量等
      * @return Document 格式的商品文档，可直接存入向量数据库
      */
-    public static Document createProductDocument(
-            Long productId,
-            String productName,
-            String brandName,
-            String categoryName,
-            String description,
-            String price,
-            String attributes) {
+    /**
+     * 从 PmsProduct 对象创建商品文档（用于 pgvector 父子索引）
+     */
+    public static Document createProductDocument(org.example.mall_tiny01.mbg.model.PmsProduct product) {
+        String productName = nvl(product.getName());
+        String brandName = nvl(product.getBrandName());
+        String categoryName = nvl(product.getProductCategoryName());
+        String price = product.getPrice() != null ? product.getPrice().toString() : "";
+        String originalPrice = product.getOriginalPrice() != null ? product.getOriginalPrice().toString() : "";
+        String promotionPrice = product.getPromotionPrice() != null ? product.getPromotionPrice().toString() : "";
+        String subTitle = nvl(product.getSubTitle());
+        String keywords = nvl(product.getKeywords());
+        String description = nvl(product.getDescription());
+        String stock = product.getStock() != null ? product.getStock().toString() : "0";
+        String sale = product.getSale() != null ? product.getSale().toString() : "0";
+        String note = nvl(product.getNote());
 
         String content = String.format("""
             商品名称：%s
             品牌：%s
             分类：%s
-            价格：%s
-            商品属性：%s
+            价格：%s%s%s
+            副标题：%s
+            商品特点：%s
+            商品备注：%s
+            库存：%s
+            销量：%s
             商品描述：%s
-            """, 
-            productName != null ? productName : "未知",
-            brandName != null ? brandName : "未知",
-            categoryName != null ? categoryName : "未知",
-            price != null ? price : "暂无报价",
-            attributes != null ? attributes : "暂无",
-            description != null ? description : "暂无描述");
+            """,
+            productName, brandName, categoryName,
+            price,
+            originalPrice.isEmpty() ? "" : "（原价：" + originalPrice + "）",
+            promotionPrice.isEmpty() ? "" : "（促销价：" + promotionPrice + "）",
+            subTitle, keywords, note, stock, sale, description);
 
-        Metadata metadata = Metadata.from(Map.of(
-            "productId", String.valueOf(productId),
-            "type", "product",
-            "brandName", brandName != null ? brandName : "未知",
-            "categoryName", categoryName != null ? categoryName : "未知"
-        ));
+        HashMap<String, String> metaMap = new HashMap<>();
+        metaMap.put("productId", String.valueOf(product.getId()));
+        metaMap.put("productName", productName);
+        metaMap.put("type", "product");
+        metaMap.put("brandName", brandName);
+        metaMap.put("categoryName", categoryName);
+        metaMap.put("price", price);
+        metaMap.put("originalPrice", originalPrice);
+        metaMap.put("promotionPrice", promotionPrice);
+        metaMap.put("subTitle", subTitle);
+        metaMap.put("keywords", keywords);
+        metaMap.put("attributes", keywords);
+        metaMap.put("description", description);
+        metaMap.put("stock", stock);
+        metaMap.put("sale", sale);
+        Metadata metadata = Metadata.from(metaMap);
 
         return Document.from(content, metadata);
+    }
+
+    private static String nvl(String s) {
+        return s == null || s.isEmpty() ? "暂无" : s;
     }
 
     /**

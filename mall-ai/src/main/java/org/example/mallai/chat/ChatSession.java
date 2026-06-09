@@ -1,5 +1,6 @@
 package org.example.mallai.chat;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,7 @@ import java.util.UUID;
  * - 不同用户的会话互相隔离，保证隐私
  *
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class ChatSession {
 
     /**
@@ -71,6 +73,9 @@ public class ChatSession {
      * 包含这个会话中的所有对话消息
      */
     private List<ChatMessage> messages;
+
+    /** 无参构造函数（Jackson 反序列化需要） */
+    protected ChatSession() {}
 
     /**
      * 构造函数 - 创建新会话
@@ -139,6 +144,14 @@ public class ChatSession {
      */
     public void addSystemMessage(String content) {
         this.messages.add(new ChatMessage(ChatMessage.MessageType.SYSTEM, content));
+        this.lastActiveTime = LocalDateTime.now();
+    }
+
+    /**
+     * 添加任意类型消息
+     */
+    public void addMessage(ChatMessage message) {
+        this.messages.add(message);
         this.lastActiveTime = LocalDateTime.now();
     }
 

@@ -40,6 +40,11 @@ public interface OrderMessageService {
     boolean updateRetryInfo(Long id, Integer retryCount);
 
     /**
+     * 更新消息内容
+     */
+    boolean updateMessageContent(Long id, String messageContent);
+
+    /**
      * 查询待处理的消息
      */
     List<OmsOrderMessage> getPendingMessages();

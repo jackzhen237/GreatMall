@@ -2,6 +2,7 @@ package org.example.mall_tiny01.service;
 
 import org.example.mall_tiny01.dto.ConfirmOrderResult;
 import org.example.mall_tiny01.dto.OmsOrderDetail;
+import org.example.mall_tiny01.dto.OrderResult;
 import org.example.mall_tiny01.dto.PageResult;
 import org.springframework.stereotype.Service;
 
@@ -41,13 +42,13 @@ public interface OrderService {
     /**
      * 根据购物车信息生成确认单
      */
-    ConfirmOrderResult generateConfirmOrder(Long memberId, List<Long> cartIds);
+    ConfirmOrderResult generateConfirmOrder(Long memberId, List<Long> cartIds, Long addressId);
 
     /**
      * 生成订单
      * @param orderUuid 前端生成的唯一请求 ID，用于幂等性校验
      */
-    Long generateOrder(Long memberId, List<Long> cartIds, Long couponId, Long memberReceiveAddressId, Integer payType, Integer useIntegration, String orderUuid);
+    OrderResult generateOrder(Long memberId, List<Long> cartIds, Long couponId, Long memberReceiveAddressId, Integer payType, Integer useIntegration, String orderUuid);
 
     /**
      * 按状态分页获取用户订单列表
@@ -58,4 +59,9 @@ public interface OrderService {
      * 用户支付成功的回调
      */
     void paySuccess(Long orderId, Integer payType);
+
+    /**
+     * 支付宝异步通知回调——根据订单号完成支付
+     */
+    void paySuccessBySn(String outTradeNo, String tradeNo);
 }

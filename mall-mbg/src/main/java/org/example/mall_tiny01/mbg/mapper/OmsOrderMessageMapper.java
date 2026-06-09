@@ -55,9 +55,14 @@ public interface OmsOrderMessageMapper {
     int updateToFailed(@Param("id") Long id, @Param("errorMessage") String errorMessage);
 
     /**
+     * 更新消息内容
+     */
+    int updateMessageContent(@Param("id") Long id, @Param("messageContent") String messageContent);
+
+    /**
      * 更新重试信息
      */
-    int updateRetryInfo(@Param("id") Long id, @Param("retryCount") Integer retryCount, 
+    int updateRetryInfo(@Param("id") Long id, @Param("retryCount") Integer retryCount,
                         @Param("nextRetryTime") Date nextRetryTime);
 
     /**

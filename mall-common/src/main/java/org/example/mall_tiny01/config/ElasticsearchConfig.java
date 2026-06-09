@@ -16,7 +16,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ElasticsearchConfig {
 
-    @Value("${spring.elasticsearch.uris:http://192.168.158.130:9200}")
+    @Value("${spring.elasticsearch.uris:http://localhost:9200}")
     private String esUri;
 
     @Bean

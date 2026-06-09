@@ -90,7 +90,9 @@ public class UmsAdminController {
    }
     @GetMapping("/list")
     @ApiOperation("分页查询")
-    public Result list(String keyword, Integer pageNum, Integer pageSize) {
+    public Result list(String keyword,
+                       @RequestParam(defaultValue = "1") Integer pageNum,
+                       @RequestParam(defaultValue = "10") Integer pageSize) {
         PageResult<UmsAdmin>result =umsAdminService.list(keyword, pageNum, pageSize);
         return Result.success(result);
     }

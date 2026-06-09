@@ -63,4 +63,7 @@ public interface PmsSkuStockMapper {
 
     /** 批量扣减库存（CASE WHEN 一条SQL完成，乐观锁防超卖） */
     int batchUpdateSkuStock(@Param("list") List<SkuStockReduceDto> list);
+
+    /** 查询全部 SKU（用于 Redis 预热） */
+    List<PmsSkuStock> selectAll();
 }

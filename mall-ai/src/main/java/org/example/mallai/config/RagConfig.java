@@ -60,7 +60,7 @@ public class RagConfig {
      * 【使用前准备】
      * 必须先下载模型：ollama pull nomic-embed-text
      */
-    @Value("${ollama.embedding-model:nomic-embed-text}")
+    @Value("${ollama.embedding-model:bge-m3}")
     private String embeddingModelName;
 
     /**

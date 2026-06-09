@@ -11,7 +11,10 @@ import com.alipay.api.request.AlipayTradeWapPayRequest;
 import com.alipay.api.response.AlipayTradeQueryResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.example.mall_tiny01.config.AlipayConfig;
+import org.example.mall_tiny01.feign.OmsFeignClient;
 import org.example.mall_tiny01.service.AlipayService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +26,11 @@ public class AlipayServiceimpl implements AlipayService {
 
     @Autowired
     private AlipayConfig alipayConfig;
+
+    @Autowired
+    private OmsFeignClient omsFeignClient;
+
+    private static final Logger log = LoggerFactory.getLogger(AlipayServiceimpl.class);
 
     // 懒加载 AlipayClient，第一次调用时创建并缓存
     private volatile AlipayClient alipayClient;
@@ -118,12 +126,27 @@ public class AlipayServiceimpl implements AlipayService {
             if (signVerified) {
                 String tradeStatus = request.getParameter("trade_status");
                 if ("TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)) {
+                    String outTradeNo = request.getParameter("out_trade_no");
+                    String tradeNo = request.getParameter("trade_no");
+                    log.info("支付宝支付成功通知：outTradeNo={}, tradeNo={}", outTradeNo, tradeNo);
+
+                    try {
+                        omsFeignClient.payCallback(outTradeNo, tradeNo);
+                        log.info("订单 {} 支付状态已更新", outTradeNo);
+                    } catch (Exception e) {
+                        log.error("更新订单 {} 支付状态失败", outTradeNo, e);
+                        return "failure";
+                    }
+
                     return "success";
                 }
+            } else {
+                log.warn("支付宝通知验签失败");
             }
             return "failure";
         } catch (AlipayApiException e) {
-            throw new RuntimeException("支付宝异步通知验签失败", e);
+            log.error("支付宝异步通知验签异常", e);
+            return "failure";
         }
     }
 }

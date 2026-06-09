@@ -105,14 +105,33 @@ public class MessageCompensationScheduler {
     }
 
     /**
-     * 发送消息到MQ
+     * 发送消息到MQ（根据业务类型选择路由键）
      */
     private boolean sendMessage(OmsOrderMessage message) {
         try {
+            String content = message.getMessageContent();
+            if (content == null || content.isEmpty()) {
+                log.warn("消息内容为空，标记为失败 - messageId: {}, orderId: {}", message.getId(), message.getOrderId());
+                orderMessageService.updateToFailed(message.getId(), "消息内容为空");
+                return false;
+            }
+            String routingKey;
+            String businessType = message.getBusinessType();
+            if ("RIDER_DISPATCH".equals(businessType)) {
+                routingKey = RabbitMQConfig.RIDER_DISPATCH_ROUTING_KEY;
+            } else if ("DELIVERY_COMPLETED".equals(businessType)) {
+                routingKey = RabbitMQConfig.DELIVERY_COMPLETED_ROUTING_KEY;
+            } else if ("DELIVERY_COMPLETED_NOTIFY".equals(businessType)) {
+                // 送达通知消息不需要重试发送，直接标记完成
+                orderMessageService.updateToCompleted(message.getId());
+                return true;
+            } else {
+                routingKey = RabbitMQConfig.ORDER_CREATE_ROUTING_KEY;
+            }
             rabbitTemplate.convertAndSend(
                     RabbitMQConfig.ORDER_EXCHANGE,
-                    RabbitMQConfig.ORDER_CREATE_ROUTING_KEY,
-                    message.getMessageContent()
+                    routingKey,
+                    content
             );
             return true;
         } catch (Exception e) {

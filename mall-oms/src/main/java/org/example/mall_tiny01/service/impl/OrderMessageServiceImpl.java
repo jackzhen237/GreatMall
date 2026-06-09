@@ -90,6 +90,17 @@ public class OrderMessageServiceImpl implements OrderMessageService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean updateMessageContent(Long id, String messageContent) {
+        int count = orderMessageMapper.updateMessageContent(id, messageContent);
+        if (count > 0) {
+            log.info("更新消息内容 - messageId: {}", id);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
     public List<OmsOrderMessage> getPendingMessages() {
         // 查询待发送(0)和已发送(1)状态的消息
         List<Integer> statusList = Arrays.asList(OmsOrderMessage.STATUS_PENDING, 

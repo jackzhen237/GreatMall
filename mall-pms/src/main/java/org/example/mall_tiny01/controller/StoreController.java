@@ -60,6 +60,20 @@ public class StoreController {
         return Result.success(stores);
     }
 
+    @ApiOperation("根据商品ID列表查对应门店地址")
+    @PostMapping("/getStoreAddressByProductIds")
+    public Result<List<Map<String, Object>>> getStoreAddressesByProductIds(@RequestBody List<Long> productIds) {
+        List<Map<String, Object>> stores = storeService.getStoreAddressesByProductIds(productIds);
+        return Result.success(stores);
+    }
+
+    @ApiOperation("根据商品ID查门店并逐店地理编码存入 Redis GEO")
+    @PostMapping("/geocodeByProductIds")
+    public Result<String> geocodeStoresByProductIds(@RequestBody List<Long> productIds) {
+        storeService.geocodeStoresByProductIds(productIds);
+        return Result.success("已逐店编码完成");
+    }
+
     @ApiOperation("初始化门店 GeoHash 索引")
     @PostMapping("/initStoreGeoIndex")
     public Result<String> initStoreGeoIndex() {

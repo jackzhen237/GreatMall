@@ -85,4 +85,23 @@ public interface OmsFeignClient {
             @RequestParam("userLongitude") Double userLongitude,
             @RequestParam(value = "radius", defaultValue = "10.0") Double radius
     );
+
+    /**
+     * 发送送达通知（写入订单消息表，供用户查看）
+     */
+    @PostMapping("/fulfillment/deliveryNotification")
+    Result<Long> deliveryNotification(
+            @RequestParam("orderId") Long orderId,
+            @RequestParam("message") String message
+    );
+
+    /**
+     * 发布配送完成事件（创建本地消息 + 发送MQ，异步处理骑手统计和AI通知）
+     */
+    @PostMapping("/fulfillment/publishDeliveryEvent")
+    Result<Long> publishDeliveryEvent(
+            @RequestParam("orderId") Long orderId,
+            @RequestParam("riderId") Long riderId,
+            @RequestParam("deliveryMinutes") Double deliveryMinutes
+    );
 }

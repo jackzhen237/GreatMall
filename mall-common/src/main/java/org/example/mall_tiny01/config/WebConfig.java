@@ -32,7 +32,7 @@ public class WebConfig implements WebMvcConfigurer {
     // 2. 配置拦截器
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        log.info("正在注册拦截器，放行路径: /admin/login, /login, /sso/login, /swagger-ui/**, /v3/api-docs/**");
+        log.info("正在注册拦截器，放行路径: /admin/login, /login, /sso/login, /swagger-ui/**, /v3/api-docs/**, /alipay/**, /ws/**");
         registry.addInterceptor(jwtInterceptor())
                 .addPathPatterns("/**")
                 .excludePathPatterns(
@@ -45,7 +45,9 @@ public class WebConfig implements WebMvcConfigurer {
                     "/swagger-resources/**",
                     "/webjars/**",
                     "/actuator/**",
-                    "/error"
+                    "/error",
+                    "/alipay/**",
+                    "/ws/**"
                 );
     }
 }

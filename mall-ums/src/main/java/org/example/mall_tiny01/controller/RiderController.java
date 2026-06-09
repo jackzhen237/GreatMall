@@ -4,10 +4,15 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.example.mall_tiny01.dto.Result;
 import org.example.mall_tiny01.dto.RiderDTO;
+import org.example.mall_tiny01.feign.AiFeignClient;
+import org.example.mall_tiny01.feign.OmsFeignClient;
 import org.example.mall_tiny01.service.RiderService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +26,14 @@ public class RiderController {
 
     @Autowired
     private RiderService riderService;
+
+    @Autowired
+    private OmsFeignClient omsFeignClient;
+
+    @Autowired
+    private AiFeignClient aiFeignClient;
+
+    private static final Logger logger = LoggerFactory.getLogger(RiderController.class);
 
     @ApiOperation("注册骑手")
     @PostMapping("/register")
@@ -72,6 +85,15 @@ public class RiderController {
         return Result.success(result);
     }
 
+    @ApiOperation("更新骑手状态（兼容前端/api/state/set路径）")
+    @PostMapping("/api/state/set")
+    public Result<String> setRiderState(
+            @RequestParam Long riderId,
+            @RequestParam Integer status) {
+        String result = riderService.updateRiderStatus(riderId, status);
+        return Result.success(result);
+    }
+
     @ApiOperation("更新骑手订单数")
     @PostMapping("/updateOrderCount")
     public Result<String> updateRiderOrderCount(
@@ -99,8 +121,17 @@ public class RiderController {
 
     @GetMapping("/joinPool")
     @ApiOperation("骑手上线加入空闲骑手池")
-    public Result riderJoinPool(@RequestParam Long riderId) {
-        riderService.joinPool(riderId);
+    public Result riderJoinPool(@RequestParam Long riderId,
+                                @RequestParam(required = false) Double latitude,
+                                @RequestParam(required = false) Double longitude) {
+        riderService.joinPool(riderId, latitude, longitude);
+        return Result.success();
+    }
+
+    @GetMapping("/leavePool")
+    @ApiOperation("骑手下线移出空闲骑手池")
+    public Result riderLeavePool(@RequestParam Long riderId) {
+        riderService.leavePool(riderId);
         return Result.success();
     }
 
@@ -109,5 +140,41 @@ public class RiderController {
     public Result riderHeartbeat(@RequestParam Long riderId) {
         riderService.heartbeat(riderId);
         return Result.success();
+    }
+
+    @PostMapping("/completeDelivery")
+    @ApiOperation("骑手完成配送（更新状态 + 发布事件异步处理后续）")
+    public Result<Map<String, Object>> completeDelivery(
+            @RequestParam Long orderId,
+            @RequestParam Long riderId,
+            @RequestParam(defaultValue = "25") Double deliveryMinutes) {
+
+        Map<String, Object> result = new HashMap<>();
+
+        // 1. 更新OMS配送状态为已完成 (status=3) —— 同步，必须成功
+        try {
+            omsFeignClient.updateDeliveryStatus(orderId, 3);
+        } catch (Exception e) {
+            logger.error("更新配送状态失败: {}", e.getMessage());
+            return Result.error("更新配送状态失败: " + e.getMessage());
+        }
+
+        // 2. 发布配送完成事件（异步处理：骑手统计 + AI通知）
+        try {
+            omsFeignClient.publishDeliveryEvent(orderId, riderId, deliveryMinutes);
+            result.put("message", "配送完成，系统处理中");
+        } catch (Exception e) {
+            logger.error("发布配送完成事件失败: {}", e.getMessage());
+            // 降级：同步更新骑手统计
+            try {
+                riderService.completeOrder(riderId, deliveryMinutes);
+                result.put("message", "配送完成（降级同步处理）");
+            } catch (Exception ex) {
+                return Result.error("配送处理失败: " + ex.getMessage());
+            }
+        }
+
+        logger.info("骑手 {} 完成订单 {} 配送", riderId, orderId);
+        return Result.success(result);
     }
 }

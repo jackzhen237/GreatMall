@@ -64,10 +64,14 @@ public class PmsProductServiceimpl implements PmsProductService {
                     }
 
                     // 内存中应用其他精确过滤条件（ES 返回的是分页后的结果，需要二次过滤）
+                    // 默认只返回上架、未删除且有库存的商品
+                    Integer filterPublishStatus = publishStatus != null ? publishStatus : 1;
                     List<PmsProduct> filtered = esResults.stream()
+                            .filter(p -> p.getDeleteStatus() == null || p.getDeleteStatus().equals(0))  // 过滤已删除
+                            .filter(p -> p.getStock() == null || p.getStock() > 0)  // 过滤库存为0
                             .filter(p -> brandId == null || (p.getBrandId() != null && p.getBrandId().equals(brandId)))
                             .filter(p -> productCategoryId == null || (p.getProductCategoryId() != null && p.getProductCategoryId().equals(productCategoryId)))
-                            .filter(p -> publishStatus == null || (p.getPublishStatus() != null && p.getPublishStatus().equals(publishStatus)))
+                            .filter(p -> filterPublishStatus == null || (p.getPublishStatus() != null && p.getPublishStatus().equals(filterPublishStatus)))
                             .filter(p -> verifyStatus == null || (p.getVerifyStatus() != null && p.getVerifyStatus().equals(verifyStatus)))
                             .collect(Collectors.toList());
 
@@ -82,8 +86,9 @@ public class PmsProductServiceimpl implements PmsProductService {
                 } catch (Exception e) {
                     log.error("ES 搜索失败，降级到 MySQL LIKE 查询. keyword={}", searchText, e);
                     // ES 不可用时降级回 MySQL
+                    Integer filterPublishStatus = publishStatus != null ? publishStatus : 1;
                     return fallbackMysqlList(brandId, keyword, productCategoryId, productSn,
-                            publishStatus, verifyStatus, pageNum, pageSize);
+                            filterPublishStatus, verifyStatus, pageNum, pageSize);
                 }
             });
 
@@ -92,11 +97,13 @@ public class PmsProductServiceimpl implements PmsProductService {
         }
 
         // 非搜索链路：走 MySQL 直查，带多级缓存
+        // 默认只返回上架且未删除的商品
+        Integer filterPublishStatus = publishStatus != null ? publishStatus : 1;
         String cacheKey = "pms:product:list:"
                 + (brandId != null ? brandId : "null") + ":"
                 + (productCategoryId != null ? productCategoryId : "null") + ":"
                 + (productSn != null ? productSn : "null") + ":"
-                + (publishStatus != null ? publishStatus : "null") + ":"
+                + (filterPublishStatus != null ? filterPublishStatus : "null") + ":"
                 + (verifyStatus != null ? verifyStatus : "null") + ":"
                 + "page:" + pageNum + ":size:" + pageSize;
 
@@ -104,8 +111,13 @@ public class PmsProductServiceimpl implements PmsProductService {
             PageHelper.startPage(pageNum, pageSize);
             List<PmsProduct> list = pmsProductMapper.list(
                     brandId, null, productCategoryId,
-                    null, publishStatus, verifyStatus);
-            PageInfo<PmsProduct> pageInfo = new PageInfo<>(list);
+                    productSn, filterPublishStatus, verifyStatus);
+            // 在内存中过滤已删除商品和库存为0的商品
+            List<PmsProduct> filtered = list.stream()
+                    .filter(p -> p.getDeleteStatus() == null || p.getDeleteStatus().equals(0))
+                    .filter(p -> p.getStock() == null || p.getStock() > 0)  // 过滤库存为0
+                    .collect(Collectors.toList());
+            PageInfo<PmsProduct> pageInfo = new PageInfo<>(filtered);
             PageResult<PmsProduct> result = new PageResult<>();
             result.setList(pageInfo.getList());
             result.setPageNum(pageInfo.getPageNum());
@@ -129,7 +141,12 @@ public class PmsProductServiceimpl implements PmsProductService {
         List<PmsProduct> list = pmsProductMapper.list(
                 brandId, keyword, productCategoryId,
                 productSn, publishStatus, verifyStatus);
-        PageInfo<PmsProduct> pageInfo = new PageInfo<>(list);
+        // 在内存中过滤已删除商品和库存为0的商品
+        List<PmsProduct> filtered = list.stream()
+                .filter(p -> p.getDeleteStatus() == null || p.getDeleteStatus().equals(0))
+                .filter(p -> p.getStock() == null || p.getStock() > 0)  // 过滤库存为0
+                .collect(Collectors.toList());
+        PageInfo<PmsProduct> pageInfo = new PageInfo<>(filtered);
         PageResult<PmsProduct> result = new PageResult<>();
         result.setList(pageInfo.getList());
         result.setPageNum(pageInfo.getPageNum());
@@ -159,11 +176,23 @@ public class PmsProductServiceimpl implements PmsProductService {
         String cached = cacheService.query(cacheKey, String.class, () -> {
             try {
                 List<PmsProduct> esResults = esUtil.search("pms_product", "name", keyword, PmsProduct.class);
-                return JSON.toJSONString(esResults);
+                // 默认只返回上架、未删除且有库存的商品
+                List<PmsProduct> filtered = esResults.stream()
+                        .filter(p -> p.getDeleteStatus() == null || p.getDeleteStatus().equals(0))  // 过滤已删除
+                        .filter(p -> p.getStock() == null || p.getStock() > 0)  // 过滤库存为0
+                        .filter(p -> p.getPublishStatus() != null && p.getPublishStatus().equals(1))
+                        .collect(Collectors.toList());
+                return JSON.toJSONString(filtered);
             } catch (Exception e) {
                 log.error("ES simpleList 搜索失败，降级到 MySQL. keyword={}", keyword, e);
                 List<PmsProduct> list = pmsProductMapper.simpleList(keyword);
-                return JSON.toJSONString(list);
+                // 默认只返回上架、未删除且有库存的商品
+                List<PmsProduct> filtered = list.stream()
+                        .filter(p -> p.getDeleteStatus() == null || p.getDeleteStatus().equals(0))  // 过滤已删除
+                        .filter(p -> p.getStock() == null || p.getStock() > 0)  // 过滤库存为0
+                        .filter(p -> p.getPublishStatus() != null && p.getPublishStatus().equals(1))
+                        .collect(Collectors.toList());
+                return JSON.toJSONString(filtered);
             }
         });
 

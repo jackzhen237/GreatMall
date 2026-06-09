@@ -1,5 +1,8 @@
 package org.example.mall_tiny01.service.impl;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
 import lombok.extern.slf4j.Slf4j;
 import org.example.mall_tiny01.config.CacheQueryService;
 import org.example.mall_tiny01.dto.StoreInfo;
@@ -18,14 +21,20 @@ import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 门店管理服务实现（即时零售）
  * <p>
- * 使用多级缓存链：Caffeine（本地）→ Redis → MySQL
- * GEO 索引单独放 Redis（地理位置查询专用）
+ * 坐标存储策略：Cache Aside
+ *   MySQL pms_store 只存地址文本，坐标由 Redis Hash + GEO 管理。
+ *   创建/更新门店时，通过 Nominatim 地理编码获取坐标，写入 Redis；
+ *   查询时从 Redis Hash 回填坐标到 StoreInfo DTO。
  */
 @Slf4j
 @Service
@@ -43,30 +52,29 @@ public class StoreServiceImpl implements StoreService {
     @Autowired
     private CacheQueryService cacheService;
 
-    // Redis Key 前缀
     private static final String STORE_GEO_KEY = "store:geo";
     private static final String STORE_INFO_KEY_PREFIX = "store:info:";
+    private static final String STORE_TEXT_PREFIX = "store:text:";
+
+    private final RestTemplate rest = new RestTemplate();
 
     // ==================== 基础 CRUD ====================
 
     @Override
     public Long createStore(StoreInfo storeInfo) {
-        log.info("创建门店 - storeName: {}, lat: {}, lon: {}",
-                storeInfo.getStoreName(), storeInfo.getLatitude(), storeInfo.getLongitude());
+        log.info("创建门店 - storeName: {}, address: {}", storeInfo.getStoreName(), storeInfo.getAddress());
 
-        // 1. 保存门店信息到数据库
+        // 1. 保存门店到数据库（不含坐标）
         PmsStore store = convertToPmsStore(storeInfo);
         storeMapper.insertSelective(store);
         Long storeId = store.getId();
 
-        // 2. 将门店坐标加入 Redis GEO
-        if (store.getLatitude() != null && store.getLongitude() != null) {
-            Point point = new Point(store.getLongitude(), store.getLatitude());
-            redisTemplate.opsForGeo().add(STORE_GEO_KEY, point, storeId.toString());
-        }
+        // 2. 地理编码 → 写入 Redis Hash + GEO
+        geocodeAndStore(storeId, storeInfo.getAddress());
 
-        // 3. 写入多级缓存（Caffeine + Redis）
+        // 3. 写入多级缓存（StoreInfo 从 Redis 回填坐标后）
         storeInfo.setStoreId(storeId);
+        enrichCoordinates(storeId, storeInfo);
         cacheService.putHot(STORE_INFO_KEY_PREFIX + storeId, storeInfo);
 
         log.info("门店创建成功 - storeId: {}", storeId);
@@ -78,21 +86,27 @@ public class StoreServiceImpl implements StoreService {
         Long storeId = storeInfo.getStoreId();
         log.info("更新门店 - storeId: {}", storeId);
 
-        // 1. 更新数据库
+        // 1. 查旧地址（判断是否需要重新地理编码）
+        StoreInfo old = getStoreDetail(storeId);
+        String oldAddress = old != null ? old.getAddress() : null;
+
+        // 2. 更新数据库
         PmsStore store = convertToPmsStore(storeInfo);
         storeMapper.updateByPrimaryKeySelective(store);
 
-        // 2. 如果坐标变化，更新 GEO 索引
-        if (store.getLatitude() != null && store.getLongitude() != null) {
-            // 先删除旧坐标
+        // 3. 地址变了 → 重新地理编码，更新 Redis
+        String newAddress = storeInfo.getAddress();
+        if (newAddress != null && !newAddress.equals(oldAddress)) {
+            // 删除旧 GEO 成员
             redisTemplate.opsForGeo().remove(STORE_GEO_KEY, storeId.toString());
-            // 再添加新坐标
-            Point point = new Point(store.getLongitude(), store.getLatitude());
-            redisTemplate.opsForGeo().add(STORE_GEO_KEY, point, storeId.toString());
+            redisTemplate.delete(STORE_TEXT_PREFIX + normalize(oldAddress != null ? oldAddress : ""));
+            // 重新地理编码
+            geocodeAndStore(storeId, newAddress);
         }
 
-        // 3. 更新多级缓存
+        // 4. 刷新多级缓存
         cacheService.invalidate(STORE_INFO_KEY_PREFIX + storeId);
+        enrichCoordinates(storeId, storeInfo);
         cacheService.putHot(STORE_INFO_KEY_PREFIX + storeId, storeInfo);
 
         log.info("门店更新成功 - storeId: {}", storeId);
@@ -103,13 +117,19 @@ public class StoreServiceImpl implements StoreService {
     public String deleteStore(Long storeId) {
         log.info("删除门店 - storeId: {}", storeId);
 
-        // 1. 从数据库删除
+        // 1. 软删数据库
         storeMapper.deleteByPrimaryKey(storeId);
 
-        // 2. 从 Redis GEO 删除
+        // 2. 清理 Redis GEO
         redisTemplate.opsForGeo().remove(STORE_GEO_KEY, storeId.toString());
 
-        // 3. 清除多级缓存
+        // 3. 清理 Redis Hash（尝试读旧地址归一化后删）
+        PmsStore store = storeMapper.selectByPrimaryKey(storeId);
+        if (store != null && store.getAddress() != null) {
+            redisTemplate.delete(STORE_TEXT_PREFIX + normalize(store.getAddress()));
+        }
+
+        // 4. 清除多级缓存
         cacheService.invalidate(STORE_INFO_KEY_PREFIX + storeId);
 
         log.info("门店删除成功 - storeId: {}", storeId);
@@ -120,7 +140,6 @@ public class StoreServiceImpl implements StoreService {
     public StoreInfo getStoreDetail(Long storeId) {
         log.info("查询门店详情 - storeId: {}", storeId);
 
-        // 使用多级缓存链查询：Caffeine → Redis → MySQL
         return cacheService.queryHot(
                 STORE_INFO_KEY_PREFIX + storeId,
                 StoreInfo.class,
@@ -129,7 +148,10 @@ public class StoreServiceImpl implements StoreService {
                     if (store == null) {
                         return null;
                     }
-                    return convertToStoreInfo(store);
+                    StoreInfo info = convertToStoreInfo(store);
+                    // 从 Redis 回填坐标
+                    enrichCoordinates(storeId, info);
+                    return info;
                 }
         );
     }
@@ -141,7 +163,6 @@ public class StoreServiceImpl implements StoreService {
         log.info("查询附近门店 - userLat: {}, userLon: {}, radius: {}km",
                 userLatitude, userLongitude, radius);
 
-        // 1. 使用 GEORADIUS 命令查询范围内的门店
         Circle circle = new Circle(
                 new Point(userLongitude, userLatitude),
                 new Distance(radius, Metrics.KILOMETERS)
@@ -152,19 +173,17 @@ public class StoreServiceImpl implements StoreService {
             return new ArrayList<>();
         }
 
-        // 2. 解析结果，提取门店ID、名称、距离
         List<Map<String, Object>> resultList = new ArrayList<>();
         for (Object content : geoResults.getContent()) {
             @SuppressWarnings("unchecked")
-            GeoResult<RedisGeoCommands.GeoLocation<String>> geoResult = (GeoResult<RedisGeoCommands.GeoLocation<String>>) content;
+            GeoResult<RedisGeoCommands.GeoLocation<String>> geoResult =
+                    (GeoResult<RedisGeoCommands.GeoLocation<String>>) content;
             String storeIdStr = geoResult.getContent().getName().toString();
             Long storeId = Long.parseLong(storeIdStr);
             double distance = geoResult.getDistance().getValue();
 
-            // 查询门店详细信息（走多级缓存）
             StoreInfo storeInfo = getStoreDetail(storeId);
             if (storeInfo != null && storeInfo.getStatus() == 1) {
-                // 只返回营业中的门店
                 Map<String, Object> storeMap = new HashMap<>();
                 storeMap.put("storeId", storeId);
                 storeMap.put("storeName", storeInfo.getStoreName());
@@ -180,73 +199,174 @@ public class StoreServiceImpl implements StoreService {
             }
         }
 
-        // 3. 按距离排序
         resultList.sort(Comparator.comparingDouble(m -> (Double) m.get("distance")));
-
         log.info("查询到 {} 家附近门店", resultList.size());
         return resultList;
     }
 
     @Override
     public void initStoreGeoIndex() {
-        log.info("开始初始化门店 GeoHash 索引");
+        // 坐标由 enrichCoordinates 逐店懒加载
+    }
 
-        try {
-            // 从数据库查询所有门店
-            List<PmsStore> stores = storeMapper.selectAll();
-
-            if (stores != null && !stores.isEmpty()) {
-                int count = 0;
-                for (PmsStore store : stores) {
-                    if (store.getLatitude() != null && store.getLongitude() != null) {
-                        Point point = new Point(store.getLongitude(), store.getLatitude());
-                        redisTemplate.opsForGeo().add(STORE_GEO_KEY, point, store.getId().toString());
-                        count++;
-                    }
-                }
-                log.info("门店 GeoHash 索引初始化完成，共加载 {} 个门店", count);
-            } else {
-                log.warn("未查询到门店数据");
+    @Override
+    public void geocodeStoresByProductIds(List<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return;
+        List<Map<String, Object>> stores = storeMapper.selectStoresByProductIds(productIds);
+        for (Map<String, Object> store : stores) {
+            Long storeId = Long.valueOf(store.get("storeId").toString());
+            String address = (String) store.get("address");
+            if (address != null && !address.isEmpty()) {
+                geocodeAndStore(storeId, address);
             }
-
-        } catch (Exception e) {
-            log.error("初始化门店 GeoHash 索引失败", e);
         }
+    }
+
+    @Override
+    public List<Map<String, Object>> getStoreAddressesByProductIds(List<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return List.of();
+        }
+        return storeMapper.selectStoresByProductIds(productIds);
     }
 
     @Override
     public List<StoreInfo> listAllStores() {
         log.info("获取所有门店列表");
 
-        // 从数据库查询所有门店
         List<PmsStore> stores = storeMapper.selectAll();
-
-        // 转换为 StoreInfo
         List<StoreInfo> storeInfos = new ArrayList<>();
         if (stores != null) {
             for (PmsStore store : stores) {
-                storeInfos.add(convertToStoreInfo(store));
+                StoreInfo info = convertToStoreInfo(store);
+                enrichCoordinates(store.getId(), info);
+                storeInfos.add(info);
             }
         }
-
         return storeInfos;
+    }
+
+    // ==================== 地理编码（Cache Aside 写路径） ====================
+
+    /**
+     * 对地址文本进行地理编码，写入 Redis Hash + GEO。
+     * 复用已有缓存：如果 store:text:{norm} 已存在则直接复用。
+     */
+    private void geocodeAndStore(Long storeId, String address) {
+        if (address == null || address.isEmpty()) {
+            return;
+        }
+
+        String norm = normalize(address);
+
+        // 1. 尝试从 store:text:{norm} 复用（同地址共享坐标）
+        Object lngObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lng");
+        Object latObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lat");
+        if (lngObj != null && latObj != null) {
+            double lng = Double.parseDouble(lngObj.toString());
+            double lat = Double.parseDouble(latObj.toString());
+            redisTemplate.opsForGeo().add(STORE_GEO_KEY, new Point(lng, lat), storeId.toString());
+            log.info("门店 {} 复用缓存坐标: lng={}, lat={}", storeId, lng, lat);
+            return;
+        }
+
+        // 2. 调 Nominatim API
+        double[] coords = fetchCoordinates(norm);
+        if (coords == null) {
+            // Nominatim 不可用，用 fallback
+            coords = fallbackCoordinate(norm);
+        }
+
+        double lng = coords[0];
+        double lat = coords[1];
+
+        // 3. 写入 Redis Hash
+        Map<String, String> hash = new HashMap<>();
+        hash.put("storeId", String.valueOf(storeId));
+        hash.put("lng", String.valueOf(lng));
+        hash.put("lat", String.valueOf(lat));
+        redisTemplate.opsForHash().putAll(STORE_TEXT_PREFIX + norm, hash);
+        redisTemplate.expire(STORE_TEXT_PREFIX + norm, 30, TimeUnit.DAYS);
+
+        // 4. 写入 Redis GEO
+        redisTemplate.opsForGeo().add(STORE_GEO_KEY, new Point(lng, lat), storeId.toString());
+
+        log.info("门店 {} 地理编码完成 - norm: {}, lng: {}, lat: {}", storeId, norm, lng, lat);
+    }
+
+    /**
+     * 从 Redis Hash 回填坐标到 StoreInfo DTO。若未命中则地理编码单店并写入 Redis。
+     */
+    private void enrichCoordinates(Long storeId, StoreInfo info) {
+        if (info.getAddress() == null) {
+            PmsStore store = storeMapper.selectByPrimaryKey(storeId);
+            if (store == null || store.getAddress() == null) return;
+            info.setAddress(store.getAddress());
+        }
+        String norm = normalize(info.getAddress());
+        Object lngObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lng");
+        Object latObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lat");
+        if (lngObj == null || latObj == null) {
+            // 该门店坐标未缓存，单店地理编码
+            geocodeAndStore(storeId, info.getAddress());
+            lngObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lng");
+            latObj = redisTemplate.opsForHash().get(STORE_TEXT_PREFIX + norm, "lat");
+        }
+        if (lngObj != null && latObj != null) {
+            info.setLongitude(Double.parseDouble(lngObj.toString()));
+            info.setLatitude(Double.parseDouble(latObj.toString()));
+        }
+    }
+
+    // ==================== Nominatim + Fallback ====================
+
+    /**
+     * 调用 Nominatim API 获取坐标，失败返回 null。
+     */
+    private double[] fetchCoordinates(String norm) {
+        try {
+            String url = "https://nominatim.openstreetmap.org/search?q="
+                    + URLEncoder.encode(norm, StandardCharsets.UTF_8) + "&format=json&limit=1";
+            String resp = rest.getForObject(url, String.class);
+            JSONArray arr = JSON.parseArray(resp);
+            if (arr != null && !arr.isEmpty()) {
+                JSONObject first = arr.getJSONObject(0);
+                return new double[]{first.getDoubleValue("lon"), first.getDoubleValue("lat")};
+            }
+        } catch (Exception e) {
+            log.warn("Nominatim 不可用，使用 fallback 坐标 - norm: {}", norm);
+        }
+        return null;
+    }
+
+    /**
+     * Nominatim 不可用时的 fallback：用地址哈希生成模拟坐标。
+     * 同一地址文本始终得到相同坐标。
+     */
+    private double[] fallbackCoordinate(String norm) {
+        int hash = norm.hashCode();
+        double lng = 100.0 + Math.abs((hash * 31L) % 2200) / 100.0;
+        double lat = 22.0 + Math.abs((hash * 17L) % 2000) / 100.0;
+        return new double[]{lng, lat};
+    }
+
+    private String normalize(String text) {
+        return text.replaceAll("\\s+", "")
+                .replaceAll("[#＃]|楼层.*|门牌号.*", "")
+                .trim();
     }
 
     // ==================== 门店库存 ====================
 
     @Override
     public Integer getStoreProductStock(Long storeId, Long productId) {
-        // Cache Aside 读链路：Caffeine → Redis → MySQL
-        // 缓存 Key 包含门店+商品维度，因为同一商品在不同门店库存不同
         String cacheKey = "store:stock:" + storeId + ":" + productId;
 
         return cacheService.queryHot(cacheKey, Integer.class, () -> {
-            // 按 productId 查 SKU 库存，取所有 SKU 的 stock 总和
             List<PmsSkuStock> skuList = pmsSkuStockMapper.list(productId, null);
             if (skuList == null || skuList.isEmpty()) {
                 return 0;
             }
-            // 汇总该商品下所有 SKU 的库存
             int totalStock = 0;
             for (PmsSkuStock sku : skuList) {
                 if (sku.getStock() != null) {
@@ -259,16 +379,13 @@ public class StoreServiceImpl implements StoreService {
 
     @Override
     public String reduceStoreProductStock(Long storeId, Long productId, Integer quantity) {
-        // Cache Aside 写链路：MySQL 扣库存 → 删 Redis → Caffeine 靠 TTL 自动过期
         String cacheKey = "store:stock:" + storeId + ":" + productId;
 
-        // 1. 查该商品下所有 SKU
         List<PmsSkuStock> skuList = pmsSkuStockMapper.list(productId, null);
         if (skuList == null || skuList.isEmpty()) {
             return "商品不存在或无库存";
         }
 
-        // 2. 按库存量降序排列，优先扣存量最多的 SKU（减少碎片）
         skuList.sort((a, b) -> {
             int sa = a.getStock() != null ? a.getStock() : 0;
             int sb = b.getStock() != null ? b.getStock() : 0;
@@ -281,7 +398,6 @@ public class StoreServiceImpl implements StoreService {
             int stock = sku.getStock() != null ? sku.getStock() : 0;
             if (stock <= 0) continue;
             int deduct = Math.min(stock, remaining);
-            // 原子扣减，带乐观锁（WHERE stock >= #{quantity}）
             int result = pmsSkuStockMapper.updateStock(sku.getId(), deduct);
             if (result > 0) {
                 remaining -= deduct;
@@ -292,16 +408,12 @@ public class StoreServiceImpl implements StoreService {
             return "库存不足，缺少 " + remaining + " 件";
         }
 
-        // 3. 删除 Redis 缓存，等下次查询时回填
         cacheService.invalidate(cacheKey);
         return "库存扣减成功";
     }
 
     // ==================== 工具方法 ====================
 
-    /**
-     * StoreInfo 转 PmsStore
-     */
     private PmsStore convertToPmsStore(StoreInfo storeInfo) {
         PmsStore store = new PmsStore();
         store.setId(storeInfo.getStoreId());
@@ -312,8 +424,6 @@ public class StoreServiceImpl implements StoreService {
         store.setCity(storeInfo.getCity());
         store.setDistrict(storeInfo.getDistrict());
         store.setAddress(storeInfo.getAddress());
-        store.setLatitude(storeInfo.getLatitude());
-        store.setLongitude(storeInfo.getLongitude());
         store.setPhone(storeInfo.getPhone());
         store.setBusinessHours(storeInfo.getBusinessHours());
         store.setDeliveryRadius(storeInfo.getDeliveryRadius());
@@ -324,9 +434,6 @@ public class StoreServiceImpl implements StoreService {
         return store;
     }
 
-    /**
-     * PmsStore 转 StoreInfo
-     */
     private StoreInfo convertToStoreInfo(PmsStore store) {
         if (store == null) {
             return null;
@@ -340,8 +447,6 @@ public class StoreServiceImpl implements StoreService {
         info.setCity(store.getCity());
         info.setDistrict(store.getDistrict());
         info.setAddress(store.getAddress());
-        info.setLatitude(store.getLatitude());
-        info.setLongitude(store.getLongitude());
         info.setPhone(store.getPhone());
         info.setBusinessHours(store.getBusinessHours());
         info.setDeliveryRadius(store.getDeliveryRadius());
@@ -349,6 +454,7 @@ public class StoreServiceImpl implements StoreService {
         info.setStatus(store.getStatus());
         info.setRating(store.getRating());
         info.setMonthlySales(store.getMonthlySales());
+        // 坐标不从 MySQL 读取，由调用方通过 enrichCoordinates() 回填
         return info;
     }
 }

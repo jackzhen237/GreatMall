@@ -81,11 +81,24 @@
             <version>${langchain4j.version}</version>
         </dependency>
 
-        <!-- Elasticsearch Java Client (向量数据库) -->
+        <!-- LangChain4j PgVector (向量数据库 - PostgreSQL + pgvector) -->
         <dependency>
-            <groupId>co.elastic.clients</groupId>
-            <artifactId>elasticsearch-java</artifactId>
-            <version>8.13.0</version>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-pgvector</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+
+        <!-- PostgreSQL JDBC Driver -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.3</version>
+        </dependency>
+
+        <!-- Spring Boot JDBC (for parent table operations) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
 
         <!-- Mall API (Feign 客户端: PmsFeignClient, OmsFeignClient 等) -->

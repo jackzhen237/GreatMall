@@ -1,285 +1,170 @@
 package org.example.mallai.controller;
 
+import org.example.mallai.agent.ChatResponse;
 import org.example.mallai.agent.MallAgent;
 import org.example.mallai.agent.MallAgentImpl;
 import org.example.mallai.chat.ChatSession;
+import org.example.mallai.chat.OrderChatService;
+import org.example.mallai.rag.KnowledgeBaseInitializer;
+import org.example.mallai.rag.ProductVectorSyncService;
+import org.example.mallai.rag.RagService;
 import org.example.mall_tiny01.component.UserContext;
+import org.example.mall_tiny01.dto.Result;
+import org.example.mall_tiny01.feign.PmsFeignClient;
+import org.example.mall_tiny01.mbg.model.PmsProduct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * ╔══════════════════════════════════════════════════════════════════════════════════╗
- *                              AI 智能体 REST API 控制器
- * ╚══════════════════════════════════════════════════════════════════════════════════╝
+ * AI 智能体 REST API 控制器
  *
- * 【这个类是做什么的？】
  * 提供 HTTP 接口供外部系统调用 AI Agent，支持会话管理功能。
  * 用户身份通过 UserContext 自动获取（基于 JWT Token），无需前端传递。
  *
- *
- * 【用户身份获取机制】
- * - 用户登录后，请求携带 JWT Token
- * - JwtInterceptor 解析 Token，将 username 保存到 UserContext
- * - Controller 从 UserContext 获取当前登录用户的 username
- * - 用户只能操作自己的会话，实现会话隔离
- *
- *
- * 【API 接口列表】
- *
- * ┌───────────────────────────────────────────────────────────────────────────────┐
- * │                            对话接口                                           │
- * ├──────────┬─────────────────────────────────────────┬────────────────────────┤
- * │  方法    │  路径                                    │  说明                 │
- * ├──────────┼─────────────────────────────────────────┼────────────────────────┤
- * │  GET     │  /api/agent/chat                         │  简单对话（无会话）  │
- * │  POST    │  /api/agent/chat                         │  简单对话（无会话）  │
- * │  POST    │  /api/agent/chat/{sessionId}            │  会话模式对话        │
- * └──────────┴─────────────────────────────────────────┴────────────────────────┘
- *
- * ┌───────────────────────────────────────────────────────────────────────────────┐
- * │                            会话管理接口                                       │
- * ├──────────┬─────────────────────────────────────────┬────────────────────────┤
- * │  方法    │  路径                                    │  说明                 │
- * ├──────────┼─────────────────────────────────────────┼────────────────────────┤
- * │  GET     │  /api/agent/sessions                    │  获取用户会话列表    │
- * │  GET     │  /api/agent/sessions/{id}              │  获取指定会话        │
- * │  DELETE  │  /api/agent/sessions/{id}              │  删除指定会话        │
- * │  POST    │  /api/agent/sessions                  │  创建新会话          │
- * └──────────┴─────────────────────────────────────────┴────────────────────────┘
- *
- *
- * 【使用示例】
- *
- * 1. 简单对话（不带会话）
- *    GET  /api/agent/chat?message=推荐一款手机
- *    POST /api/agent/chat  body: {"message": "推荐一款手机"}
- *
- * 2. 会话模式对话
- *    POST /api/agent/chat/session123  body: {"message": "还有别的推荐吗？"}
- *
- * 3. 获取当前用户的会话列表
- *    GET /api/agent/sessions
- *
- * 4. 获取指定会话
- *    GET /api/agent/sessions/session123
- *
- * 5. 创建新会话
- *    POST /api/agent/sessions  body: {"firstMessage": "我想买一部手机"}
- *
- * 6. 删除会话
- *    DELETE /api/agent/sessions/session123
- *
+ * 所有接口使用项目统一的 Result<T> 返回格式: {code: 200, message: "...", data: ...}
  */
 @RestController
 @RequestMapping("/api/agent")
 public class AgentController {
 
-    /**
-     * AI 智能体实例
-     */
     @Autowired
     private MallAgent mallAgent;
 
-    /**
-     * AI 智能体实现（用于访问会话管理方法）
-     */
     @Autowired
     private MallAgentImpl mallAgentImpl;
 
+    @Autowired
+    private RagService ragService;
+
+    @Autowired
+    private PmsFeignClient pmsFeignClient;
+
     // ==================== 对话接口 ====================
 
-    /**
-     * GET 请求：简单对话（自动创建新会话）
-     *
-     * @param message 用户消息
-     * @return AI 的回复
-     *
-     * 调用示例：
-     * GET http://localhost:8080/api/agent/chat?message=推荐一款手机
-     */
     @GetMapping("/chat")
-    public Map<String, Object> chat(@RequestParam String message) {
+    public Result<Map<String, Object>> chat(@RequestParam String message) {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
-        String sessionId = null; // 创建新会话
-        String response = mallAgentImpl.chatWithSession(message, username, sessionId);
+        ChatResponse result = mallAgentImpl.chatWithSession(message, username, null);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("message", message);
-        result.put("response", response);
-        result.put("sessionId", sessionId);
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("message", message);
+        data.put("response", result.content());
+        data.put("sessionId", result.sessionId());
+        data.put("username", username);
+        return Result.success(data);
     }
 
-    /**
-     * POST 请求：简单对话（自动创建新会话）
-     *
-     * @param request 请求体，包含 message 字段
-     * @return AI 的回复
-     *
-     * 调用示例：
-     * curl -X POST http://localhost:8080/api/agent/chat \
-     *      -H "Content-Type: application/json" \
-     *      -d '{"message": "推荐一款手机"}'
-     */
     @PostMapping("/chat")
-    public Map<String, Object> chatPost(@RequestBody Map<String, String> request) {
+    public Result<Map<String, Object>> chatPost(@RequestBody Map<String, String> request) {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         String message = request.get("message");
-        String sessionId = null; // 创建新会话
-        String response = mallAgentImpl.chatWithSession(message, username, sessionId);
+        ChatResponse result = mallAgentImpl.chatWithSession(message, username, null);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("message", message);
-        result.put("response", response);
-        result.put("sessionId", sessionId);
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("message", message);
+        data.put("response", result.content());
+        data.put("sessionId", result.sessionId());
+        data.put("username", username);
+        return Result.success(data);
     }
 
-    /**
-     * POST 请求：会话模式对话（用户绑定）
-     *
-     * @param sessionId 会话ID
-     * @param request   请求体，包含 message 字段
-     * @return AI 的回复
-     *
-     * 调用示例：
-     * curl -X POST http://localhost:8080/api/agent/chat/session123 \
-     *      -H "Content-Type: application/json" \
-     *      -d '{"message": "还有别的推荐吗？"}'
-     */
+    /** 流式对话（SSE） */
+    @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter chatStream(@RequestBody Map<String, String> request) {
+        String username = UserContext.getUsername();
+        if (username == null || username.isEmpty()) {
+            SseEmitter emitter = new SseEmitter();
+            emitter.completeWithError(new RuntimeException("用户未登录"));
+            return emitter;
+        }
+        String message = request.get("message");
+        String sessionId = request.get("sessionId");
+        return mallAgentImpl.chatStream(message, username,
+            (sessionId != null && !sessionId.isEmpty()) ? sessionId : null);
+    }
+
     @PostMapping("/chat/{sessionId}")
-    public Map<String, Object> chatWithSession(
+    public Result<Map<String, Object>> chatWithSession(
             @PathVariable String sessionId,
             @RequestBody Map<String, String> request) {
 
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         String message = request.get("message");
-        String response = mallAgentImpl.chatWithSession(message, username, sessionId);
+        ChatResponse result = mallAgentImpl.chatWithSession(message, username, sessionId);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("message", message);
-        result.put("response", response);
-        result.put("sessionId", sessionId);
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("message", message);
+        data.put("response", result.content());
+        data.put("sessionId", result.sessionId());
+        data.put("username", username);
+        return Result.success(data);
     }
 
     // ==================== 会话管理接口 ====================
 
-    /**
-     * GET 请求：获取当前用户的会话列表
-     *
-     * @return 该用户的所有会话列表（按最后活跃时间倒序）
-     *
-     * 调用示例：
-     * GET http://localhost:8080/api/agent/sessions
-     */
     @GetMapping("/sessions")
-    public Map<String, Object> listSessions() {
+    public Result<Map<String, Object>> listSessions() {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         List<ChatSession> sessions = mallAgentImpl.listSessions(username);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("total", sessions.size());
-        result.put("sessions", sessions);
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", sessions.size());
+        data.put("sessions", sessions);
+        data.put("username", username);
+        return Result.success(data);
     }
 
-    /**
-     * GET 请求：获取指定会话（验证用户归属）
-     *
-     * @param sessionId 会话ID
-     * @return 会话详情
-     *
-     * 调用示例：
-     * GET http://localhost:8080/api/agent/sessions/session123
-     */
     @GetMapping("/sessions/{sessionId}")
-    public Map<String, Object> getSession(@PathVariable String sessionId) {
+    public Result<Map<String, Object>> getSession(@PathVariable String sessionId) {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         ChatSession session = mallAgentImpl.getSession(sessionId, username);
 
-        Map<String, Object> result = new HashMap<>();
-        if (session != null) {
-            result.put("success", true);
-            result.put("session", session);
-        } else {
-            result.put("success", false);
-            result.put("message", "会话不存在或不属于该用户");
+        if (session == null) {
+            return Result.error("会话不存在或不属于该用户");
         }
-        result.put("username", username);
-        return result;
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("session", session);
+        data.put("username", username);
+        return Result.success(data);
     }
 
-    /**
-     * POST 请求：创建新会话（绑定用户）
-     *
-     * @param request 请求体，包含 firstMessage 字段（可选）
-     * @return 新会话信息
-     *
-     * 调用示例：
-     * curl -X POST http://localhost:8080/api/agent/sessions \
-     *      -H "Content-Type: application/json" \
-     *      -d '{"firstMessage": "我想买一部手机"}'
-     */
     @PostMapping("/sessions")
-    public Map<String, Object> createSession(@RequestBody Map<String, String> request) {
+    public Result<Map<String, Object>> createSession(@RequestBody Map<String, String> request) {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         String firstMessage = request.get("firstMessage");
-
         if (firstMessage == null || firstMessage.isEmpty()) {
             firstMessage = "新会话";
         }
@@ -287,66 +172,145 @@ public class AgentController {
         String sessionId = mallAgentImpl.createSession(username, firstMessage);
         ChatSession session = mallAgentImpl.getSession(sessionId, username);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("sessionId", sessionId);
-        result.put("session", session);
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("session", session);
+        data.put("username", username);
+        return Result.success(data);
     }
 
-    /**
-     * DELETE 请求：删除指定会话（验证用户归属）
-     *
-     * @param sessionId 会话ID
-     * @return 删除结果
-     *
-     * 调用示例：
-     * DELETE http://localhost:8080/api/agent/sessions/session123
-     */
     @DeleteMapping("/sessions/{sessionId}")
-    public Map<String, Object> deleteSession(@PathVariable String sessionId) {
+    public Result<Map<String, Object>> deleteSession(@PathVariable String sessionId) {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
         boolean deleted = mallAgentImpl.deleteSession(sessionId, username);
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", deleted);
+        Map<String, Object> data = new HashMap<>();
+        data.put("username", username);
         if (deleted) {
-            result.put("message", "会话已删除");
-        } else {
-            result.put("message", "会话不存在或不属于该用户");
+            return Result.success(data);
         }
-        result.put("username", username);
-        return result;
+        return Result.error("会话不存在或不属于该用户");
     }
 
-    /**
-     * GET 请求：获取当前用户的会话统计信息
-     *
-     * @return 统计信息
-     */
     @GetMapping("/stats")
-    public Map<String, Object> getStats() {
+    public Result<Map<String, Object>> getStats() {
         String username = UserContext.getUsername();
         if (username == null || username.isEmpty()) {
-            Map<String, Object> errorResult = new HashMap<>();
-            errorResult.put("success", false);
-            errorResult.put("message", "用户未登录");
-            return errorResult;
+            return Result.error("用户未登录");
         }
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("success", true);
-        result.put("sessionCount", mallAgentImpl.getSessionCount(username));
-        result.put("message", "当前用户的会话数量");
-        result.put("username", username);
-        return result;
+        Map<String, Object> data = new HashMap<>();
+        data.put("sessionCount", mallAgentImpl.getSessionCount(username));
+        data.put("username", username);
+        return Result.success(data);
+    }
+
+    private static final Logger logger = LoggerFactory.getLogger(AgentController.class);
+
+    @Autowired
+    private ProductVectorSyncService syncService;
+
+    @Autowired
+    private KnowledgeBaseInitializer initializer;
+
+    @Autowired
+    private OrderChatService orderChatService;
+
+    // ==================== 订单AI客服接口 ====================
+
+    @GetMapping("/order/{orderId}/chat")
+    public Result<List<Map<String, Object>>> getOrderChatHistory(@PathVariable Long orderId) {
+        return Result.success(orderChatService.getHistory(orderId));
+    }
+
+    @PostMapping("/order/{orderId}/chat")
+    public Result<Map<String, Object>> sendOrderChat(
+            @PathVariable Long orderId,
+            @RequestBody Map<String, String> request) {
+        String role = request.getOrDefault("role", "customer");
+        String message = request.get("message");
+        String sessionId = request.get("sessionId");
+        if (message == null || message.isEmpty()) {
+            return Result.error("消息不能为空");
+        }
+        Map<String, Object> result = orderChatService.handleUserMessage(orderId, role, message, sessionId);
+        return Result.success(result);
+    }
+
+    @PostMapping("/order/{orderId}/quick-reply")
+    public Result<Map<String, Object>> sendQuickReply(
+            @PathVariable Long orderId,
+            @RequestBody Map<String, String> request) {
+        String role = request.getOrDefault("role", "rider");
+        String quickKey = request.get("quickKey");
+        String sessionId = request.get("sessionId");
+        if (quickKey == null || quickKey.isEmpty()) {
+            return Result.error("快捷回复key不能为空");
+        }
+        Map<String, Object> result = orderChatService.handleQuickReply(orderId, role, quickKey, sessionId);
+        return Result.success(result);
+    }
+
+    @GetMapping("/order/quick-replies")
+    public Result<List<Map<String, String>>> getQuickReplies() {
+        return Result.success(orderChatService.getQuickReplies());
+    }
+
+    // ==================== 知识库管理接口 ====================
+
+    /** 查看知识库状态 */
+    @GetMapping("/knowledge/status")
+    public Result<Map<String, Object>> knowledgeStatus() {
+        long count = ragService.getProductCount();
+        Map<String, Object> data = new HashMap<>();
+        data.put("productCount", count);
+        data.put("hasData", count > 0);
+        return Result.success(data);
+    }
+
+    /** 全量重建知识库（从 PMS 重新拉取，无需登录） */
+    @PostMapping("/knowledge/rebuild")
+    public Result<Map<String, Object>> rebuildKnowledge() {
+        logger.info("收到知识库重建请求");
+        List<PmsProduct> all = initializer.fetchAll();
+        if (all.isEmpty()) {
+            Map<String, Object> err = new HashMap<>();
+            err.put("message", "未获取到商品数据，请检查 Nacos 和 mall-pms 是否正常运行");
+            err.put("productCount", 0);
+            return Result.success(err);
+        }
+        syncService.syncAll(all);
+        Map<String, Object> data = new HashMap<>();
+        data.put("productCount", all.size());
+        data.put("message", "知识库重建完成（pgvector 语义 + FTS 精准），共 " + all.size() + " 个商品");
+        return Result.success(data);
+    }
+
+    /** 同步单个商品到向量库（PMS 新增/修改商品后调用） */
+    @PostMapping("/knowledge/sync/{productId}")
+    public Result<Map<String, Object>> syncProduct(@PathVariable Long productId) {
+        org.example.mall_tiny01.dto.Result<PmsProduct> r = pmsFeignClient.getProduct(productId);
+        if (r == null || r.getCode() != 200 || r.getData() == null) {
+            return Result.error("无法从 PMS 获取商品 " + productId);
+        }
+        syncService.syncProduct(r.getData());
+        Map<String, Object> data = new HashMap<>();
+        data.put("productId", productId);
+        data.put("message", "商品 " + productId + " 已同步到向量库");
+        return Result.success(data);
+    }
+
+    /** 从向量库删除单个商品（PMS 删除商品后调用） */
+    @DeleteMapping("/knowledge/sync/{productId}")
+    public Result<Map<String, Object>> deleteProduct(@PathVariable Long productId) {
+        syncService.deleteProduct(productId);
+        Map<String, Object> data = new HashMap<>();
+        data.put("productId", productId);
+        data.put("message", "商品 " + productId + " 已从向量库删除");
+        return Result.success(data);
     }
 }

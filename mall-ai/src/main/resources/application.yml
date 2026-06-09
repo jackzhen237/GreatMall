@@ -5,7 +5,7 @@ spring:
   application:
     name: mall-ai
   datasource:
-    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
     username: root
     password: 123456
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -22,9 +22,12 @@ spring:
         password: Zhc5gu7Vs778
   data:
     redis:
-      host: 192.168.158.130
+      host: localhost
       port: 6379
       database: 0
+  # Elasticsearch 配置（本地开发环境）
+  elasticsearch:
+    uris: http://localhost:9200
 
 # Minio 对象存储配置
 minio:
@@ -60,8 +63,22 @@ mybatis:
 # Ollama 配置
 ollama:
   base-url: http://localhost:11434
-  model-name: qwen2.5
-  embedding-model: nomic-embed-text
+  model-name: qwen2.5:7b
+  embedding-model: bge-m3
+
+# BGE Reranker 服务地址（Python FastAPI 重排序微服务）
+reranker:
+  url: http://localhost:9999
+
+# PgVector 向量数据库配置
+pgvector:
+  host: localhost
+  port: 5432
+  database: mall_vector
+  username: postgres
+  password: 123456
+  table-name: mall_product_chunks
+  dimension: 1024
 
 # Swagger UI 配置（强制启用，不走鉴权）
 springdoc:
@@ -73,3 +90,20 @@ springdoc:
     path: /swagger-ui.html
   default-produces-media-type: application/json
 
+# ========== Linux 部署环境 ==========
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: 123456
+  data:
+    redis:
+      host: 192.168.158.130
+      port: 6379
+      database: 0
+  elasticsearch:
+    uris: http://192.168.158.130:9200

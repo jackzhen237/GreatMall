@@ -48,6 +48,9 @@ public class FulfillmentParam implements Serializable {
     @ApiModelProperty("配送距离（公里）")
     private Double deliveryDistance;
 
+    @ApiModelProperty("搜索半径（公里）")
+    private Double radius;
+
     @ApiModelProperty("是否智能派单：0-否，1-是")
     private Integer useSmartDispatch;
 

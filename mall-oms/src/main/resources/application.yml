@@ -7,7 +7,7 @@ spring:
   application:
     name: mall-oms
   datasource:
-    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
     username: root
     password: 123456
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -24,7 +24,7 @@ spring:
         password: Zhc5gu7Vs778
   data:
     redis:
-      host: 192.168.158.130
+      host: localhost
       port: 6379
       database: 0
 
@@ -58,7 +58,7 @@ mybatis:
   mapper-locations: classpath*:mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 # Feign 超时配置（防止远程调用拖垮线程池）
 feign:
@@ -100,3 +100,24 @@ springdoc:
     enabled: true
     path: /swagger-ui.html
   default-produces-media-type: application/json
+
+# 日志配置：关闭高频轮询SQL的DEBUG日志
+logging:
+  level:
+    org.example.mall_tiny01.mbg.mapper.OmsOrderMapper: WARN
+
+# ========== Linux 部署环境 ==========
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: jdbc:mysql://192.168.158.130:3306/mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+    username: root
+    password: 123456
+  data:
+    redis:
+      host: 192.168.158.130
+      port: 6379
+      database: 0

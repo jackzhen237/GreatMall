@@ -2,6 +2,7 @@ package org.example.mallai.config;
 
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaModel;
+import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,7 +17,7 @@ import org.springframework.context.annotation.Configuration;
  * 使用方式：
  * - 通过 @Value 注解从 application.properties 读取配置
  * - baseUrl: Ollama 服务的地址，默认为 http://localhost:11434
- * - modelName: 使用的模型名称，默认为 qwen2.5
+ * - modelName: 使用的模型名称，默认为 qwen2.5-coder:7b
  */
 @Configuration
 public class OllamaConfig {
@@ -33,9 +34,9 @@ public class OllamaConfig {
      * 使用的模型名称
      * 默认值：qwen2.5
      * 可在 application.properties 中通过 ollama.model-name 配置项覆盖
-     * 确保本地已通过 ollama pull qwen2.5 下载该模型
+     * 确保本地已通过 ollama pull qwen2.5-coder:7b 下载该模型
      */
-    @Value("${ollama.model-name:qwen2.5}")
+    @Value("${ollama.model-name:qwen2.5-coder:7b}")
     private String modelName;
 
     /**
@@ -50,6 +51,14 @@ public class OllamaConfig {
     @Bean
     public OllamaChatModel ollamaChatModel() {
         return OllamaChatModel.builder()
+                .baseUrl(baseUrl)
+                .modelName(modelName)
+                .build();
+    }
+
+    @Bean
+    public OllamaStreamingChatModel ollamaStreamingChatModel() {
+        return OllamaStreamingChatModel.builder()
                 .baseUrl(baseUrl)
                 .modelName(modelName)
                 .build();

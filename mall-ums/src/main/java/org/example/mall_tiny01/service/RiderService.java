@@ -95,8 +95,11 @@ public interface RiderService {
      */
     void initRiderLocationIndex();
 
-    /** 骑手上线：加入空闲骑手池 */
-    void joinPool(Long riderId);
+    /** 骑手上线：加入空闲骑手池，同时写入GEO位置索引 */
+    void joinPool(Long riderId, Double latitude, Double longitude);
+
+    /** 骑手下线：移出空闲骑手池 */
+    void leavePool(Long riderId);
 
     /** 心跳保活：刷新 Redis key TTL */
     void heartbeat(Long riderId);

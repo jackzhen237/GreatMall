@@ -3,22 +3,24 @@ package org.example.mall_tiny01.service.impl;
 import lombok.extern.slf4j.Slf4j;
 import org.example.mall_tiny01.dto.FulfillmentParam;
 import org.example.mall_tiny01.dto.Result;
+import org.example.mall_tiny01.dto.RiderDTO;
 import org.example.mall_tiny01.dto.RiderInfo;
 import org.example.mall_tiny01.dto.StoreInfo;
+import org.example.mall_tiny01.feign.AiFeignClient;
 import org.example.mall_tiny01.feign.PmsFeignClient;
 import org.example.mall_tiny01.mbg.mapper.OmsOrderMapper;
 import org.example.mall_tiny01.mbg.model.OmsOrder;
 import org.example.mall_tiny01.service.FulfillmentService;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.geo.*;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.TimeUnit;
+
 
 /**
  * 即时零售履约服务实现
@@ -43,14 +45,18 @@ public class FulfillmentServiceImpl implements FulfillmentService {
     private RedisTemplate<String, Object> redisTemplate;
 
     @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Autowired
     private PmsFeignClient pmsFeignClient;
 
     @Autowired
-    private RedissonClient redissonClient;
+    private AiFeignClient aiFeignClient;
+
 
     // Redis Key 前缀
     private static final String STORE_GEO_KEY = "store:geo";
-    private static final String RIDER_LOCATION_KEY = "rider:location:";
+    private static final String RIDER_LOCATION_KEY = "rider:location";
     private static final String ORDER_FULFILLMENT_KEY = "order:fulfillment:";
     private static final String RIDER_INFO_KEY = "rider:info:";
 
@@ -148,62 +154,44 @@ public class FulfillmentServiceImpl implements FulfillmentService {
         Long riderId = param.getRiderId();
         log.info("开始分配骑手 - orderId: {}, riderId: {}", orderId, riderId);
 
-        // 分布式锁：防止同一订单被多个骑手同时抢到
-        // Key 基于订单 ID，同一时刻只有一个骑手能拿到这个订单的锁
-        RLock lock = redissonClient.getLock("order:assign:lock:" + orderId);
-
-        try {
-            // tryLock(等待3秒, 锁自动释放10秒, 时间单位)
-            boolean locked = lock.tryLock(3, 10, TimeUnit.SECONDS);
-            if (!locked) {
-                log.warn("订单 {} 正在被分配中，骑手 {} 获取锁失败", orderId, riderId);
-                return "订单正在被其他骑手抢单，请稍后重试";
-            }
-
-            // 双重检查：拿到锁后再次确认订单状态
-            OmsOrder order = orderMapper.selectByPrimaryKey(orderId);
-            if (order == null) {
-                log.error("订单 {} 不存在", orderId);
-                return "订单不存在";
-            }
-            // 只有待发货(1)的订单才能分配骑手
-            if (order.getStatus() != 1) {
-                log.warn("订单 {} 当前状态为 {}，不允许分配骑手", orderId, order.getStatus());
-                return "订单状态不支持分配骑手";
-            }
-
-            // 更新订单配送信息
-            order.setDeliveryStatus(1); // 配送状态：1-已分配骑手
-            int rows = orderMapper.updateByPrimaryKeySelective(order);
-            if (rows <= 0) {
-                log.error("更新订单 {} 配送状态失败", orderId);
-                return "分配骑手失败";
-            }
-
+        // 使用 grabOrder 原子操作：同时设置 riderId、deliveryStatus=1、status=2
+        // 条件：status=1 且 rider_id 为空 — 天生防并发抢单
+        int rows = orderMapper.grabOrder(orderId, riderId);
+        if (rows > 0) {
             log.info("骑手 {} 成功抢到订单 {}", riderId, orderId);
             return String.format("骑手 %d 已成功接收订单 %d", riderId, orderId);
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.error("获取分布式锁被中断 - orderId: {}", orderId, e);
-            return "系统繁忙，请稍后重试";
-        } finally {
-            // 只释放自己持有的锁
-            if (lock.isHeldByCurrentThread()) {
-                lock.unlock();
-            }
         }
+
+        // grabOrder 返回 0，说明订单已被抢或状态已变更
+        OmsOrder order = orderMapper.selectByPrimaryKey(orderId);
+        if (order == null) {
+            log.error("订单 {} 不存在", orderId);
+            return "订单不存在";
+        }
+        if (order.getStatus() != 1) {
+            log.warn("订单 {} 当前状态为 {}，不允许分配骑手", orderId, order.getStatus());
+            return "订单状态不支持分配骑手";
+        }
+        log.warn("订单 {} 已被其他骑手抢走", orderId);
+        return "该订单已被其他骑手抢先一步，请刷新重试";
     }
 
     @Override
     public String updateDeliveryStatus(Long orderId, Integer deliveryStatus) {
-        log.info("更新配送状态 - orderId: {}, status: {}", orderId, deliveryStatus);
+        log.info("更新配送状态 - orderId: {}, deliveryStatus: {}", orderId, deliveryStatus);
         OmsOrder order = orderMapper.selectByPrimaryKey(orderId);
         if (order == null) return "订单不存在";
         order.setDeliveryStatus(deliveryStatus);
         if (deliveryStatus == 2) {
+            // 配送中
             order.setDeliveryTime(new Date());
             order.setStatus(3);
+        } else if (deliveryStatus == 3) {
+            // 已送达：同步更新订单主状态
+            order.setStatus(3);
+            order.setConfirmStatus(1);
+            // 清理调度上下文，停止调度器的超时日志
+            stringRedisTemplate.delete("dispatch:ctx:" + orderId);
         }
         orderMapper.updateByPrimaryKeySelective(order);
         return "配送状态更新成功";
@@ -211,44 +199,82 @@ public class FulfillmentServiceImpl implements FulfillmentService {
 
     @Override
     public List<RiderInfo> queryIdleRiders(Double userLatitude, Double userLongitude, Double radius) {
-        log.info("查询空闲骑手 - userLat: {}, userLon: {}, radius: {}", 
+        log.info("查询空闲骑手 - userLat: {}, userLon: {}, radius: {}",
                 userLatitude, userLongitude, radius);
-        
+
         List<RiderInfo> idleRiders = new ArrayList<>();
-        
+
         try {
             // 1. 使用 Redis GEO 查询范围内的骑手
             Distance distance = new Distance(radius, Metrics.KILOMETERS);
             Circle circle = new Circle(new Point(userLongitude, userLatitude), distance);
-            
-            GeoResults<RedisGeoCommands.GeoLocation<Object>> geoResults = 
-                redisTemplate.opsForGeo().radius(RIDER_LOCATION_KEY, circle);
-            
+
+            GeoResults<RedisGeoCommands.GeoLocation<String>> geoResults =
+                stringRedisTemplate.opsForGeo().radius(RIDER_LOCATION_KEY, circle);
+
             if (geoResults == null || geoResults.getContent().isEmpty()) {
-                log.info("范围内未找到骑手");
+                log.info("范围内未找到骑手 - 搜索中心: lat={}, lng={}, radius={}km",
+                        userLatitude, userLongitude, radius);
+                // 打印所有骑手坐标帮助排查
+                logAllRiders(userLatitude, userLongitude);
                 return idleRiders;
             }
-            
+
+            log.info("GEO搜索命中 {} 个骑手位置", geoResults.getContent().size());
+
             // 2. 解析结果，过滤出空闲骑手
-            for (GeoResult<RedisGeoCommands.GeoLocation<Object>> geoResult : geoResults.getContent()) {
+            for (GeoResult<RedisGeoCommands.GeoLocation<String>> geoResult : geoResults.getContent()) {
                 Object content = geoResult.getContent().getName();
                 String riderIdStr = content.toString();
                 double dist = geoResult.getDistance().getValue();
-                
+                log.info("[派单排查] 找到附近骑手: riderId={}, distance={:.2f}km", riderIdStr, dist);
+
                 try {
                     Long riderId = Long.parseLong(riderIdStr);
-                    
-                    // 3. 从 Redis 获取骑手详细信息
+
+                    // 3. 从 Redis 获取骑手详细信息（mall-ums存入的是RiderDTO，强转兼容）
                     String riderInfoKey = RIDER_INFO_KEY + riderId;
-                    RiderInfo riderInfo = (RiderInfo) redisTemplate.opsForValue().get(riderInfoKey);
-                    
-                    // 4. 过滤出空闲骑手（is_idle = 1）
-                    if (riderInfo != null && riderInfo.getIsIdle() != null && riderInfo.getIsIdle() == 1) {
+                    Object cached = redisTemplate.opsForValue().get(riderInfoKey);
+                    Integer isIdle = null;
+                    Integer orderCount = null;
+                    Integer todayCompleted = null;
+                    Double rating = null;
+                    if (cached instanceof RiderInfo) {
+                        RiderInfo ri = (RiderInfo) cached;
+                        isIdle = ri.getIsIdle();
+                        orderCount = ri.getCurrentOrderCount();
+                        todayCompleted = ri.getTodayCompletedOrders();
+                        rating = ri.getRating();
+                    } else if (cached instanceof RiderDTO) {
+                        RiderDTO rd = (RiderDTO) cached;
+                        isIdle = rd.getIsIdle();
+                        orderCount = rd.getCurrentOrderCount();
+                        todayCompleted = rd.getTodayCompletedOrders();
+                        rating = rd.getRating();
+                    }
+                    log.info("[派单排查] 骑手{} 详情: isIdle={}, orderCount={}", riderId, isIdle, orderCount);
+
+                    // 4. 过滤：空闲 + 心跳存活
+                    if (isIdle != null && isIdle == 1) {
+                        // 检查心跳是否存活（离线骑手心跳 key 已过期）
+                        String hbKey = "rider:heartbeat:" + riderIdStr;
+                        boolean hasHeartbeat = Boolean.TRUE.equals(redisTemplate.hasKey(hbKey));
+                        log.info("[派单排查] 骑手{} 心跳检查: hasKey={}", riderId, hasHeartbeat);
+                        if (!hasHeartbeat) {
+                            log.info("[派单排查] 骑手 {} 心跳过期，跳过", riderIdStr);
+                            continue;
+                        }
+                        RiderInfo riderInfo = new RiderInfo();
+                        riderInfo.setRiderId(riderId);
+                        riderInfo.setIsIdle(isIdle);
+                        riderInfo.setCurrentOrderCount(orderCount);
+                        riderInfo.setTodayCompletedOrders(todayCompleted);
+                        riderInfo.setRating(rating);
                         riderInfo.setDistanceToUser(dist);
                         idleRiders.add(riderInfo);
-                        log.debug("找到空闲骑手 - riderId: {}, distance: {}km", riderId, dist);
+                        log.info("[派单排查] ✓ 骑手{} 符合条件，距离={:.2f}km", riderId, dist);
                     } else {
-                        log.debug("骑手忙碌或信息不存在 - riderId: {}", riderId);
+                        log.info("[派单排查] 骑手{} 不空闲或无信息，跳过", riderId);
                     }
                     
                 } catch (NumberFormatException e) {
@@ -270,76 +296,79 @@ public class FulfillmentServiceImpl implements FulfillmentService {
 
     @Override
     public List<RiderInfo> smartDispatch(FulfillmentParam param) {
-        log.info("智能派单 - orderId: {}", param.getOrderId());
-        
+        log.info("AI智能派单 - orderId: {}", param.getOrderId());
+
         List<RiderInfo> recommendedRiders = new ArrayList<>();
-        
+
         try {
-            // 1. 查询附近的空闲骑手（radius = 5km）
+            // 1. 查询附近的空闲骑手
             Double userLatitude = param.getUserLatitude();
             Double userLongitude = param.getUserLongitude();
-            Double radius = 5.0; // 默认5公里范围
-            
+            Double radius = param.getRadius() != null ? param.getRadius() : 5.0;
+
             List<RiderInfo> idleRiders = queryIdleRiders(userLatitude, userLongitude, radius);
-            
+
             if (idleRiders.isEmpty()) {
-                log.warn("附近没有空闲骑手");
+                log.warn("附近没有空闲骑手 - radius: {}km", radius);
                 return recommendedRiders;
             }
-            
-            // 2. 对每个骑手计算综合评分
+
+            // 2. AI 动态调整权重（根据天气和系统负载）
+            double dw = 0.4, lw = 0.3, rw = 0.2, ew = 0.1; // 默认权重
+            try {
+                double loadRate = idleRiders.stream()
+                        .mapToInt(r -> r.getCurrentOrderCount() != null ? r.getCurrentOrderCount() : 0)
+                        .average().orElse(0) / 10.0;
+                org.example.mall_tiny01.dto.Result<Map<String, Object>> aiWeights =
+                        aiFeignClient.getDispatchWeights(loadRate);
+                if (aiWeights != null && aiWeights.getCode() == 200 && aiWeights.getData() != null) {
+                    Map<String, Object> w = aiWeights.getData();
+                    dw = toDouble(w.get("distanceWeight"), 0.4);
+                    lw = toDouble(w.get("loadWeight"), 0.3);
+                    rw = toDouble(w.get("ratingWeight"), 0.2);
+                    ew = toDouble(w.get("expWeight"), 0.1);
+                    log.info("AI动态权重: d={}, l={}, r={}, e={}, 天气={}", dw, lw, rw, ew, w.get("weather"));
+                }
+            } catch (Exception e) {
+                log.warn("AI权重获取失败，使用默认权重: {}", e.getMessage());
+            }
+
+            // 3. 对每个骑手计算综合评分（用AI权重）
             double maxDistance = radius;
-            int maxOrders = 10; // 最大订单数阈值
-            
+            int maxOrders = 10;
+
             for (RiderInfo rider : idleRiders) {
-                // 距离得分（40%）：距离越近得分越高
-                double distanceScore = (1 - rider.getDistanceToUser() / maxDistance) * 100;
-                distanceScore = Math.max(0, distanceScore); // 确保不为负数
-                
-                // 负载得分（30%）：当前订单越少得分越高
+                double distanceScore = Math.max(0, (1 - rider.getDistanceToUser() / maxDistance) * 100);
                 Integer currentOrders = rider.getCurrentOrderCount() != null ? rider.getCurrentOrderCount() : 0;
-                double loadScore = (1 - (double) currentOrders / maxOrders) * 100;
-                loadScore = Math.max(0, loadScore);
-                
-                // 评分得分（20%）：评分越高得分越高
+                double loadScore = Math.max(0, (1 - (double) currentOrders / maxOrders) * 100);
                 Double rating = rider.getRating() != null ? rider.getRating() : 0.0;
-                double ratingScore = rating * 20; // 评分1-5分，转换为0-100分
-                
-                // 经验得分（10%）：今日完成订单越多得分越高
+                double ratingScore = rating * 20;
                 Integer todayCompleted = rider.getTodayCompletedOrders() != null ? rider.getTodayCompletedOrders() : 0;
-                double expScore = Math.min(todayCompleted, 10) * 10; // 最多100分
-                
-                // 综合评分
-                double totalScore = distanceScore * 0.4 + loadScore * 0.3 + ratingScore * 0.2 + expScore * 0.1;
-                
-                log.debug("骑手评分 - riderId: {}, 距离:{:.2f}km, 距离分:{:.2f}, 负载分:{:.2f}, 评分分:{:.2f}, 经验分:{:.2f}, 总分:{:.2f}",
-                        rider.getRiderId(), rider.getDistanceToUser(), distanceScore, loadScore, ratingScore, expScore, totalScore);
-                
-                // 将评分存入 RiderInfo（可以添加一个 score 字段，或者用临时 Map）
-                rider.setDistanceToUser(rider.getDistanceToUser()); // 保持距离信息
+                double expScore = Math.min(todayCompleted, 10) * 10;
+
+                double totalScore = distanceScore * dw + loadScore * lw + ratingScore * rw + expScore * ew;
+                rider.setDistanceToUser(totalScore); // 临时存总分，排序用
                 recommendedRiders.add(rider);
             }
-            
-            // 3. 按总评分排序（从高到低），返回 Top 3
-            recommendedRiders.sort((r1, r2) -> {
-                // 重新计算评分用于排序
-                double score1 = calculateRiderScore(r1, maxDistance, maxOrders);
-                double score2 = calculateRiderScore(r2, maxDistance, maxOrders);
-                return Double.compare(score2, score1); // 降序
-            });
-            
-            // 取前3名
+
+            // 4. 按总分排序，Top 3
+            recommendedRiders.sort((r1, r2) -> Double.compare(r2.getDistanceToUser(), r1.getDistanceToUser()));
             if (recommendedRiders.size() > 3) {
                 recommendedRiders = recommendedRiders.subList(0, 3);
             }
-            
-            log.info("智能派单完成，推荐 {} 个骑手", recommendedRiders.size());
-            
+
+            log.info("AI智能派单完成，推荐 {} 个骑手", recommendedRiders.size());
+
         } catch (Exception e) {
-            log.error("智能派单失败", e);
+            log.error("AI智能派单失败", e);
         }
-        
+
         return recommendedRiders;
+    }
+
+    private double toDouble(Object val, double defaultVal) {
+        if (val == null) return defaultVal;
+        try { return Double.parseDouble(val.toString()); } catch (NumberFormatException e) { return defaultVal; }
     }
     
     /**
@@ -421,8 +450,8 @@ public class FulfillmentServiceImpl implements FulfillmentService {
             Circle circle = new Circle(
                     new Point(userLongitude, userLatitude),
                     new Distance(radius, Metrics.KILOMETERS));
-            GeoResults<RedisGeoCommands.GeoLocation<Object>> geoResults =
-                    redisTemplate.opsForGeo().radius(STORE_GEO_KEY, circle);
+            GeoResults<RedisGeoCommands.GeoLocation<String>> geoResults =
+                    stringRedisTemplate.opsForGeo().radius(STORE_GEO_KEY, circle);
 
             if (geoResults == null || geoResults.getContent().isEmpty()) {
                 log.info("附近 {}km 内没有门店", radius);
@@ -433,7 +462,7 @@ public class FulfillmentServiceImpl implements FulfillmentService {
             List<Long> storeIds = new ArrayList<>();
             Map<Long, Double> storeDistanceMap = new HashMap<>();
 
-            for (GeoResult<RedisGeoCommands.GeoLocation<Object>> geoResult : geoResults.getContent()) {
+            for (GeoResult<RedisGeoCommands.GeoLocation<String>> geoResult : geoResults.getContent()) {
                 String storeIdStr = geoResult.getContent().getName().toString();
                 Long storeId = Long.parseLong(storeIdStr);
                 double distance = geoResult.getDistance().getValue();
@@ -483,6 +512,35 @@ public class FulfillmentServiceImpl implements FulfillmentService {
         }
 
         return resultList;
+    }
+
+    /**
+     * 打印所有骑手坐标（用于排查派单失败问题）
+     */
+    private void logAllRiders(double userLat, double userLng) {
+        try {
+            // 用 GEORADIUS 从用户坐标超大半径搜出所有骑手
+            Circle huge = new Circle(new Point(userLng, userLat), new Distance(10000, Metrics.KILOMETERS));
+            GeoResults<RedisGeoCommands.GeoLocation<String>> all =
+                    stringRedisTemplate.opsForGeo().radius(RIDER_LOCATION_KEY, huge);
+            if (all == null || all.getContent().isEmpty()) {
+                log.warn("===== 骑手排查: GEO '{}' 中没有任何骑手！=====", RIDER_LOCATION_KEY);
+                return;
+            }
+            log.info("===== 骑手排查: 共 {} 个骑手在 GEO 中 =====", all.getContent().size());
+            for (GeoResult<RedisGeoCommands.GeoLocation<String>> g : all.getContent()) {
+                String id = g.getContent().getName().toString();
+                double distKm = g.getDistance().getValue();
+                // 查骑手详细坐标
+                List<Point> pts = stringRedisTemplate.opsForGeo().position(RIDER_LOCATION_KEY, id);
+                if (pts != null && !pts.isEmpty() && pts.get(0) != null) {
+                    log.info("  骑手#{}: lat={}, lng={}, 距用户={}km", id, pts.get(0).getY(), pts.get(0).getX(), String.format("%.2f", distKm));
+                }
+            }
+            log.info("===== 骑手排查结束 =====");
+        } catch (Exception e) {
+            log.error("打印骑手坐标失败", e);
+        }
     }
 
     /**
@@ -548,7 +606,7 @@ public class FulfillmentServiceImpl implements FulfillmentService {
                     // Key: store:geo
                     // Member: storeId (字符串类型)
                     // Score: Redis 自动计算的 GeoHash 值
-                    redisTemplate.opsForGeo().add(STORE_GEO_KEY, point, store.getStoreId().toString());
+                    stringRedisTemplate.opsForGeo().add(STORE_GEO_KEY, point, store.getStoreId().toString());
                     
                     successCount++;
                     

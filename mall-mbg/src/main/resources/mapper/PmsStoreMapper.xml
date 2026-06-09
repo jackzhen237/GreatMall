@@ -11,8 +11,6 @@
         <result column="city" jdbcType="VARCHAR" property="city" />
         <result column="district" jdbcType="VARCHAR" property="district" />
         <result column="address" jdbcType="VARCHAR" property="address" />
-        <result column="latitude" jdbcType="DOUBLE" property="latitude" />
-        <result column="longitude" jdbcType="DOUBLE" property="longitude" />
         <result column="phone" jdbcType="VARCHAR" property="phone" />
         <result column="business_hours" jdbcType="VARCHAR" property="businessHours" />
         <result column="delivery_radius" jdbcType="DOUBLE" property="deliveryRadius" />
@@ -27,7 +25,7 @@
     
     <sql id="Base_Column_List">
         id, store_name, store_code, store_type, province, city, district, address,
-        latitude, longitude, phone, business_hours, delivery_radius, avg_delivery_minutes,
+        phone, business_hours, delivery_radius, avg_delivery_minutes,
         status, rating, monthly_sales, create_time, update_time, delete_status
     </sql>
     
@@ -59,14 +57,14 @@
     <insert id="insert" parameterType="org.example.mall_tiny01.mbg.model.PmsStore" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO pms_store (
             store_name, store_code, store_type, province, city, district, address,
-            latitude, longitude, phone, business_hours, delivery_radius,
+            phone, business_hours, delivery_radius,
             avg_delivery_minutes, status, rating, monthly_sales
         ) VALUES (
             #{storeName,jdbcType=VARCHAR}, #{storeCode,jdbcType=VARCHAR},
             #{storeType,jdbcType=INTEGER}, #{province,jdbcType=VARCHAR},
             #{city,jdbcType=VARCHAR}, #{district,jdbcType=VARCHAR},
-            #{address,jdbcType=VARCHAR}, #{latitude,jdbcType=DOUBLE},
-            #{longitude,jdbcType=DOUBLE}, #{phone,jdbcType=VARCHAR},
+            #{address,jdbcType=VARCHAR},
+            #{phone,jdbcType=VARCHAR},
             #{businessHours,jdbcType=VARCHAR}, #{deliveryRadius,jdbcType=DOUBLE},
             #{avgDeliveryMinutes,jdbcType=INTEGER}, #{status,jdbcType=INTEGER},
             #{rating,jdbcType=DOUBLE}, #{monthlySales,jdbcType=INTEGER}
@@ -83,8 +81,6 @@
             <if test="city != null">city,</if>
             <if test="district != null">district,</if>
             <if test="address != null">address,</if>
-            <if test="latitude != null">latitude,</if>
-            <if test="longitude != null">longitude,</if>
             <if test="phone != null">phone,</if>
             <if test="businessHours != null">business_hours,</if>
             <if test="deliveryRadius != null">delivery_radius,</if>
@@ -101,8 +97,6 @@
             <if test="city != null">#{city,jdbcType=VARCHAR},</if>
             <if test="district != null">#{district,jdbcType=VARCHAR},</if>
             <if test="address != null">#{address,jdbcType=VARCHAR},</if>
-            <if test="latitude != null">#{latitude,jdbcType=DOUBLE},</if>
-            <if test="longitude != null">#{longitude,jdbcType=DOUBLE},</if>
             <if test="phone != null">#{phone,jdbcType=VARCHAR},</if>
             <if test="businessHours != null">#{businessHours,jdbcType=VARCHAR},</if>
             <if test="deliveryRadius != null">#{deliveryRadius,jdbcType=DOUBLE},</if>
@@ -123,8 +117,6 @@
             <if test="city != null">city = #{city,jdbcType=VARCHAR},</if>
             <if test="district != null">district = #{district,jdbcType=VARCHAR},</if>
             <if test="address != null">address = #{address,jdbcType=VARCHAR},</if>
-            <if test="latitude != null">latitude = #{latitude,jdbcType=DOUBLE},</if>
-            <if test="longitude != null">longitude = #{longitude,jdbcType=DOUBLE},</if>
             <if test="phone != null">phone = #{phone,jdbcType=VARCHAR},</if>
             <if test="businessHours != null">business_hours = #{businessHours,jdbcType=VARCHAR},</if>
             <if test="deliveryRadius != null">delivery_radius = #{deliveryRadius,jdbcType=DOUBLE},</if>
@@ -145,8 +137,6 @@
             city = #{city,jdbcType=VARCHAR},
             district = #{district,jdbcType=VARCHAR},
             address = #{address,jdbcType=VARCHAR},
-            latitude = #{latitude,jdbcType=DOUBLE},
-            longitude = #{longitude,jdbcType=DOUBLE},
             phone = #{phone,jdbcType=VARCHAR},
             business_hours = #{businessHours,jdbcType=VARCHAR},
             delivery_radius = #{deliveryRadius,jdbcType=DOUBLE},
@@ -157,17 +147,21 @@
         WHERE id = #{id,jdbcType=BIGINT}
     </update>
     
-    <update id="updateLocation">
-        UPDATE pms_store
-        SET latitude = #{latitude,jdbcType=DOUBLE},
-            longitude = #{longitude,jdbcType=DOUBLE}
-        WHERE id = #{id,jdbcType=BIGINT}
-    </update>
-    
     <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
         UPDATE pms_store
         SET delete_status = 1
         WHERE id = #{id,jdbcType=BIGINT}
     </delete>
-    
+
+    <select id="selectStoresByProductIds" resultType="java.util.HashMap">
+        SELECT DISTINCT s.id AS storeId, s.address
+        FROM pms_store s
+        INNER JOIN pms_store_product sp ON s.id = sp.store_id
+        WHERE sp.product_id IN
+        <foreach collection="productIds" item="pid" open="(" separator="," close=")">
+            #{pid}
+        </foreach>
+        AND s.delete_status = 0
+    </select>
+
 </mapper>

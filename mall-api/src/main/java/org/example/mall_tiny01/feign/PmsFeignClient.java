@@ -11,6 +11,7 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @FeignClient(name = "mall-pms")
 public interface PmsFeignClient {
@@ -33,6 +34,12 @@ public interface PmsFeignClient {
 
     @PostMapping("/sku/stock/batchReduce")
     Result<Integer> batchUpdateSkuStock(@RequestBody List<SkuStockReduceDto> reduceList);
+
+    @PostMapping("/sku/stock/batchRedisDeduct")
+    Result<Boolean> batchRedisDeductStock(@RequestBody List<SkuStockReduceDto> reduceList);
+
+    @PostMapping("/sku/stock/batchRedisRollback")
+    Result batchRedisRollbackStock(@RequestBody List<SkuStockReduceDto> reduceList);
 
     /**
      * 获取所有品牌列表（用于 RAG 知识库初始化）
@@ -63,5 +70,17 @@ public interface PmsFeignClient {
      */
     @GetMapping("/store/listAll")
     Result<List<org.example.mall_tiny01.dto.StoreInfo>> listAllStores();
+
+    /**
+     * 根据商品ID列表查对应门店ID+地址文本（用于 calcDistance 懒加载）
+     */
+    @PostMapping("/store/getStoreAddressByProductIds")
+    Result<List<Map<String, Object>>> getStoreAddressesByProductIds(@RequestBody List<Long> productIds);
+
+    /**
+     * 根据商品ID查门店并逐店地理编码存入 Redis GEO（calcDistance 触发，纯副作用不返回数据）
+     */
+    @PostMapping("/store/geocodeByProductIds")
+    Result<String> geocodeStoresByProductIds(@RequestBody List<Long> productIds);
 
 }

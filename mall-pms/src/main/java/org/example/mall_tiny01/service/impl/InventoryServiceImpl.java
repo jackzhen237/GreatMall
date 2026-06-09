@@ -2,14 +2,20 @@ package org.example.mall_tiny01.service.impl;
 
 import lombok.extern.slf4j.Slf4j;
 import org.example.mall_tiny01.dto.Result;
+import org.example.mall_tiny01.dto.SkuStockReduceDto;
 import org.example.mall_tiny01.mbg.mapper.PmsSkuStockMapper;
 import org.example.mall_tiny01.mbg.model.PmsSkuStock;
 import org.example.mall_tiny01.service.InventoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -27,6 +33,9 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
+
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
 
     @Autowired
     private PmsSkuStockMapper skuStockMapper;
@@ -162,27 +171,26 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     public void initStockToRedis(Long skuId) {
         String stockKey = STOCK_KEY + skuId;
-        
+
         log.info("初始化库存到 Redis - skuId: {}", skuId);
-        
+
         try {
-            // 1. 从数据库查询库存
             PmsSkuStock skuStock = skuStockMapper.selectByPrimaryKey(skuId);
-            
+
             if (skuStock == null) {
                 log.warn("SKU 不存在，跳过初始化 - skuId: {}", skuId);
                 return;
             }
-            
-            // 2. 写入 Redis（设置过期时间 7 天）
-            redisTemplate.opsForValue().set(
-                    stockKey, 
-                    skuStock.getStock(), 
+
+            // 用 StringRedisTemplate 存纯数字字符串，供 Lua 脚本的 tonumber() 解析
+            stringRedisTemplate.opsForValue().set(
+                    stockKey,
+                    String.valueOf(skuStock.getStock()),
                     7, TimeUnit.DAYS);
-            
-            log.info("库存初始化成功 - skuId: {}, stock: {}", 
+
+            log.info("库存初始化成功 - skuId: {}, stock: {}",
                     skuId, skuStock.getStock());
-            
+
         } catch (Exception e) {
             log.error("库存初始化失败 - skuId: {}", skuId, e);
             throw new RuntimeException("库存初始化失败", e);
@@ -222,10 +230,110 @@ public class InventoryServiceImpl implements InventoryService {
             }
             
             return 0;
-            
+
         } catch (Exception e) {
             log.error("查询库存失败 - skuId: {}", skuId, e);
             return 0;
+        }
+    }
+
+    // ==================== Redis Lua 原子批量扣减 ====================
+
+    /**
+     * Lua 脚本：原子「判断 + 扣减」
+     *
+     * KEYS[1] = stock:sku:{skuId}
+     * ARGV[1] = quantity
+     *
+     * 返回值：
+     *   1  → 扣减成功
+     *   0  → 库存不足
+     *  -2  → Key 不存在（库存未初始化到 Redis）
+     */
+    private static final String STOCK_DEDUCT_LUA =
+        "local key = KEYS[1] " +
+        "local qty = tonumber(ARGV[1]) " +
+        "local stock = redis.call('GET', key) " +
+        "if not stock then return -2 end " +
+        "stock = tonumber(stock) " +
+        "if stock < qty then return 0 end " +
+        "redis.call('DECRBY', key, qty) " +
+        "return 1";
+
+    private final DefaultRedisScript<Long> stockDeductScript = new DefaultRedisScript<>(STOCK_DEDUCT_LUA, Long.class);
+
+    /**
+     * 批量预扣减库存（Redis Lua 原子操作）
+     *
+     * 流程：
+     * 1. 遍历所有 SKU，逐条执行 Lua 脚本
+     * 2. 任一 SKU 库存不足 → 回滚已扣减的 SKU → 返回 false
+     * 3. 全部成功 → 返回 true
+     */
+    @Override
+    public boolean batchDeductStock(List<SkuStockReduceDto> reduceList) {
+        if (reduceList == null || reduceList.isEmpty()) return true;
+
+        int successIdx = 0;
+        try {
+            for (int i = 0; i < reduceList.size(); i++) {
+                SkuStockReduceDto item = reduceList.get(i);
+                String key = STOCK_KEY + item.getSkuId();
+
+                // 用 StringRedisTemplate 执行 Lua，保证 KEYS/ARGV 是纯字符串而非 JDK 序列化字节
+                Long result = stringRedisTemplate.execute(
+                        stockDeductScript,
+                        Collections.singletonList(key),
+                        String.valueOf(item.getQuantity()));
+
+                // -2 = Key 不存在 → 从 MySQL 回填 Redis，再重试一次
+                if (result != null && result == -2) {
+                    log.info("Redis 库存 Key 不存在，从 MySQL 初始化 - skuId: {}", item.getSkuId());
+                    initStockToRedis(item.getSkuId());
+                    result = stringRedisTemplate.execute(
+                            stockDeductScript,
+                            Collections.singletonList(key),
+                            String.valueOf(item.getQuantity()));
+                }
+
+                if (result == null || result <= 0) {
+                    log.warn("Redis Lua 扣减失败 - skuId: {}, result: {}", item.getSkuId(), result);
+                    for (int j = 0; j < successIdx; j++) {
+                        SkuStockReduceDto rollback = reduceList.get(j);
+                        redisTemplate.opsForValue().increment(STOCK_KEY + rollback.getSkuId(), rollback.getQuantity());
+                    }
+                    return false;
+                }
+                successIdx++;
+                log.info("Redis Lua 预扣成功 - skuId: {}, qty: {}", item.getSkuId(), item.getQuantity());
+            }
+            return true;
+        } catch (Exception e) {
+            log.error("Redis Lua 批量扣减异常", e);
+            for (int j = 0; j < successIdx; j++) {
+                SkuStockReduceDto rollback = reduceList.get(j);
+                try {
+                    redisTemplate.opsForValue().increment(STOCK_KEY + rollback.getSkuId(), rollback.getQuantity());
+                } catch (Exception ignored) {}
+            }
+            return false;
+        }
+    }
+
+    /**
+     * 批量回滚库存（订单取消/超时时调用）
+     */
+    @Override
+    public void batchRollbackStock(List<SkuStockReduceDto> reduceList) {
+        if (reduceList == null || reduceList.isEmpty()) return;
+
+        for (SkuStockReduceDto item : reduceList) {
+            try {
+                redisTemplate.opsForValue().increment(STOCK_KEY + item.getSkuId(), item.getQuantity());
+                log.info("库存回滚 - skuId: {}, qty: {}", item.getSkuId(), item.getQuantity());
+            } catch (Exception e) {
+                log.error("库存回滚失败 - skuId: {}", item.getSkuId(), e);
+            }
         }
     }
 }

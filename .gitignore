@@ -15,3 +15,15 @@ dist/
 hs_err*.log
 replay*.log
 .env
+
+# IDE and tool directories
+.agents/
+.aider-desk/
+.augment/
+.autohand/
+.bob/
+.claude/
+.crush/
+data/
+skills-lock.json
+ui-ux-pro-max/
